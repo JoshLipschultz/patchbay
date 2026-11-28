@@ -22,6 +22,8 @@ let package = Package(
         // Prints the current state, and with --watch the events, without any UI.
         .executableTarget(name: "PatchbayDump", dependencies: ["RoutingKit", "RoutingKitHAL"]),
         .testTarget(name: "RoutingKitTests", dependencies: ["RoutingKit"]),
+        // The recording file writer, run offline on synthetic buffers: no taps, no devices.
+        .testTarget(name: "RoutingKitTapTests", dependencies: ["RoutingKitTap"]),
     ],
     swiftLanguageModes: [.v6]
 )
