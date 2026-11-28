@@ -26,7 +26,10 @@ public struct AppRule: Codable, Hashable, Sendable {
 }
 
 /// Whether this app may capture other apps' audio (System Audio Recording). macOS has no public
-/// call to ask ahead of time: the answer arrives the first time a tap is used.
+/// call to ask ahead of time, and no status code says no: AudioHardware.h and
+/// AudioHardwareTapping.h define none, and developers report that a denied tap returns noErr from
+/// every call and then delivers zeros. So it's inferred: granted once a tap carries a non-zero
+/// sample, denied when taps of apps that report playing carry only zeros for a while.
 public enum CapturePermission: String, Sendable, Hashable {
     case notDetermined, granted, denied
 }

@@ -1,26 +1,436 @@
+import AppKit
+import CoreAudio
 import Foundation
 import Observation
 import RoutingKit
+import RoutingKitTap
 
 /// Per-app volume, mute and rerouting, applied with process taps.
 ///
-/// STUB from the foundation pass: rules are stored but not applied. The taps workstream replaces
-/// the body of this class (keeping this interface) and owns this folder.
+/// Re-plans on every snapshot with the pure `TapPlanner` and makes the running sessions match:
+/// start what's new, apply gain changes live, replace a session whose processes or destination
+/// changed, stop the rest. Rules are saved in UserDefaults under `appRules`.
 @MainActor
 @Observable
 final class AppAudioController {
+    /// Inferred, since macOS has no call to ask: `.granted` once any tap delivers a non-zero sample,
+    /// `.denied` when taps of playing apps deliver nothing but zeros (see `checkPermission`).
     private(set) var permission: CapturePermission = .notDetermined
     /// Rules by `AppGroup.ruleKey`. Neutral rules are not stored.
     private(set) var rules: [String: AppRule] = [:]
+    /// The latest plan: which apps are tapped, and why the others with rules aren't.
+    private(set) var plan = TapPlanResult()
+    private(set) var statuses: [String: TapStatus] = [:]
+    /// The tap's own format per app, once its session runs.
+    private(set) var formats: [String: TapFormat] = [:]
+    /// Meter levels, kept apart from everything else so only the meters redraw at 20 Hz.
+    private(set) var levels: [String: Float] = [:]
 
-    init(store: RoutingStore, settings: AppSettings) {}
+    enum TapStatus: Equatable {
+        case starting
+        /// Running, and no audio has arrived yet: tap auto start holds IO until the app plays.
+        case waiting
+        case playing
+        case failed(String)
+    }
+
+    static let rulesKey = "appRules"
+    /// Set once any tap on this Mac has delivered audio, so a later run asks for more evidence
+    /// before concluding the permission is off.
+    static let heardKey = "tapAudioHeard"
+    /// How long taps of playing apps may deliver only zeros before Patchbay concludes it can't
+    /// hear them: long enough to ride out an app starting with a moment of digital silence. A
+    /// paused player can keep its stream open and send zeros for longer, so once a tap has been
+    /// heard on this Mac, much longer.
+    static let silenceBeforeDenied: TimeInterval = 6
+    static let silenceBeforeDeniedOnceHeard: TimeInterval = 30
+    /// How long a replacement session may take to start reading before the old one is stopped anyway.
+    static let replaceTimeout: TimeInterval = 1.5
+    static let meterInterval: Duration = .milliseconds(50)
+
+    @ObservationIgnored private let store: RoutingStore
+    @ObservationIgnored private let settings: AppSettings
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let log = TapLog.logger
+    @ObservationIgnored private var sessions: [String: Running] = [:]
+    @ObservationIgnored private var retiring: [Retiring] = []
+    /// A plan that failed to start isn't retried until something about it changes.
+    @ObservationIgnored private var failedIdentities: [String: TapPlan.Identity] = [:]
+    @ObservationIgnored private var silentSince: [String: Date] = [:]
+    @ObservationIgnored private var meterTask: Task<Void, Never>?
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+    @ObservationIgnored private var openedSettings = false
+    @ObservationIgnored private var retriedOnActivation = false
+    @ObservationIgnored private var isTerminating = false
+    /// Set by `-tapTestBundleID`: the test rule is applied without being saved, and levels are
+    /// logged once a second.
+    @ObservationIgnored private let testKey: String?
+    @ObservationIgnored private var secondPeaks: [String: (input: Float, output: Float)] = [:]
+    @ObservationIgnored private var lastSecondLog = Date()
+    @ObservationIgnored private var lastSecondCycles: [String: UInt64] = [:]
+
+    private struct Running {
+        let session: TapSession
+        let token: UUID
+        var plan: TapPlan
+    }
+
+    /// An old session kept playing while its replacement starts silent, so a rebuild neither
+    /// lets the app through unchanged nor plays it twice.
+    private struct Retiring {
+        let old: TapSession
+        let replacement: TapSession
+        let since: Date
+        var fadedAt: Date?
+    }
+
+    init(store: RoutingStore, settings: AppSettings) {
+        self.store = store
+        self.settings = settings
+        defaults = .standard
+        if let data = defaults.data(forKey: Self.rulesKey),
+           let saved = try? JSONDecoder().decode([String: AppRule].self, from: data) {
+            rules = saved.filter { !$0.value.isNeutral }
+        }
+
+        // `-tapTestBundleID com.example.app -tapTestGain 0.5 [-tapTestOutputUID <uid>]`, read from
+        // the arguments domain like `-initialView`.
+        let args = UserDefaults.standard
+        testKey = args.string(forKey: "tapTestBundleID").flatMap { $0.isEmpty ? nil : $0 }
+        if let testKey {
+            let gain = args.string(forKey: "tapTestGain").flatMap(Float.init) ?? 1
+            let uid = args.string(forKey: "tapTestOutputUID").flatMap { $0.isEmpty ? nil : $0 }
+            let rule = AppRule(volume: max(0, min(1, gain)), outputDeviceUID: uid)
+            rules[testKey] = rule.isNeutral ? nil : rule
+            log.notice("test mode: \(testKey, privacy: .public) gain \(rule.volume, privacy: .public) output \(uid ?? "follow the app", privacy: .public)\(rule.isNeutral ? " (neutral: no tap)" : "", privacy: .public); rules are not saved this run")
+        }
+
+        store.snapshotHandlers.append { [weak self] _ in self?.replan() }
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopAll(wait: true) }
+        })
+        // Coming back from System Settings after opening it from the banner, try again. Also once
+        // after a first-ever denial: the first tap shows the macOS prompt, and a slow answer to
+        // it looks like silence.
+        observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.permission == .denied else { return }
+                let firstTime = !self.defaults.bool(forKey: Self.heardKey) && !self.retriedOnActivation
+                guard self.openedSettings || firstTime else { return }
+                self.openedSettings = false
+                self.retriedOnActivation = true
+                self.retry()
+            }
+        })
+        replan()
+    }
 
     func rule(for key: String) -> AppRule { rules[key] ?? .neutral }
 
     func setRule(_ rule: AppRule, for key: String) {
         rules[key] = rule.isNeutral ? nil : rule
+        if failedIdentities[key] != nil { failedIdentities[key] = nil }
+        save()
+        replan()
     }
 
     /// Recent peak level of an app's output, 0...1, while it is tapped. Nil when not measured.
-    func level(for key: String) -> Float? { nil }
+    /// Measured before Patchbay's gain, so a muted app still shows that it is playing.
+    func level(for key: String) -> Float? { levels[key] }
+
+    func status(for key: String) -> TapStatus? { statuses[key] }
+
+    /// A session is running or starting for this app (not failed, not paused).
+    func isTapped(_ key: String) -> Bool {
+        switch statuses[key] {
+        case .starting?, .waiting?, .playing?: true
+        case .failed?, nil: false
+        }
+    }
+    func tapPlan(for key: String) -> TapPlan? { plan.taps[key] }
+    func skipReason(for key: String) -> TapSkipReason? { plan.skipped[key] }
+
+    /// Privacy & Security, System Audio Recording. The anchor and legacy pane ID come from the
+    /// Privacy settings extension on macOS 27 (`Privacy_AudioCapture` next to
+    /// `TCCServiceAudioCapture` in its binary; `legacyBundleIdentifier` com.apple.preference.security
+    /// and `allowsXAppleSystemPreferencesURLScheme` in its Info.plist). Falls back to the pane itself.
+    func openPrivacySettings() {
+        openedSettings = true
+        let urls = ["x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture",
+                    "x-apple.systempreferences:com.apple.preference.security"]
+        for string in urls {
+            if let url = URL(string: string), NSWorkspace.shared.open(url) { return }
+        }
+    }
+
+    /// Forget the conclusion that taps can't hear anything and start the sessions again.
+    func retry() {
+        permission = .notDetermined
+        failedIdentities.removeAll()
+        silentSince.removeAll()
+        log.notice("trying the taps again")
+        replan()
+    }
+
+    private func save() {
+        guard testKey == nil else { return }
+        if let data = try? JSONEncoder().encode(rules) { defaults.set(data, forKey: Self.rulesKey) }
+    }
+
+    // MARK: Planning
+
+    private func replan() {
+        let next = TapPlanner.plan(snapshot: store.snapshot, rules: rules, groups: store.groups)
+        if next != plan { plan = next }
+        reconcile()
+    }
+
+    private func reconcile() {
+        guard !isTerminating else { return }
+        // Without permission a tap delivers only zeros and may still mute the app, so nothing runs
+        // until the person tries again. The supervised test keeps its taps, to hear whether a
+        // denied tap mutes the app and so a late answer to the prompt still turns into granted.
+        let wanted = permission == .denied && testKey == nil ? [:] : plan.taps
+        for key in sessions.keys where wanted[key] == nil { stop(key) }
+        for (key, tap) in wanted {
+            if var running = sessions[key] {
+                if running.plan.identity == tap.identity {
+                    if running.plan != tap {
+                        running.session.meters.setGain(tap.gain)
+                        running.plan = tap
+                        sessions[key] = running
+                    }
+                } else {
+                    replace(key, with: tap)
+                }
+            } else if failedIdentities[key] != tap.identity {
+                failedIdentities[key] = nil
+                start(key, tap, hold: false)
+            }
+        }
+        for key in statuses.keys where sessions[key] == nil && !isFailed(key) { statuses[key] = nil }
+        // A failure is forgotten once the app no longer needs a tap, so it's tried again later.
+        for key in failedIdentities.keys where plan.taps[key] == nil {
+            failedIdentities[key] = nil
+            statuses[key] = nil
+        }
+        updateMeterTask()
+    }
+
+    private func isFailed(_ key: String) -> Bool {
+        if case .failed = statuses[key] { return true }
+        return false
+    }
+
+    @discardableResult
+    private func start(_ key: String, _ tap: TapPlan, hold: Bool) -> TapSession {
+        let spec = TapSessionSpec(key: key, name: tap.name, processObjectIDs: tap.processObjectIDs,
+                                  destinationID: tap.destination.raw, destinationUID: tap.destinationUID,
+                                  followsClock: tap.followsClock)
+        let token = UUID()
+        let session = TapSession(spec: spec, gain: tap.gain, hold: hold, aggregateUIDPrefix: TapPlanner.aggregateUIDPrefix) {
+            [weak self] state in
+            Task { @MainActor in self?.handle(state, key: key, token: token) }
+        }
+        sessions[key] = Running(session: session, token: token, plan: tap)
+        // A replacement keeps the status the person already sees.
+        if !hold || statuses[key] == nil { statuses[key] = .starting }
+        session.start()
+        return session
+    }
+
+    private func replace(_ key: String, with tap: TapPlan) {
+        guard let old = sessions[key]?.session else { return }
+        log.notice("\(tap.name, privacy: .public): rebuilding for processes \(tap.processObjectIDs, privacy: .public) on \(tap.destinationUID, privacy: .public)")
+        // Any earlier replacement of this app that hasn't finished is superseded: stop it now.
+        for (index, r) in retiring.enumerated().reversed() where r.replacement === old {
+            r.old.stop()
+            retiring.remove(at: index)
+        }
+        let replacement = start(key, tap, hold: true)
+        retiring.append(Retiring(old: old, replacement: replacement, since: Date()))
+    }
+
+    private func stop(_ key: String) {
+        guard let running = sessions.removeValue(forKey: key) else { return }
+        for (index, r) in retiring.enumerated().reversed() where r.replacement === running.session {
+            r.old.stop()
+            retiring.remove(at: index)
+        }
+        running.session.stop()
+        levels[key] = nil
+        formats[key] = nil
+        silentSince[key] = nil
+    }
+
+    /// Quitting: tear everything down in order, waiting briefly. If a teardown is stuck, the HAL
+    /// removes a process's private taps and aggregates when it exits anyway.
+    private func stopAll(wait: Bool) {
+        isTerminating = true
+        let all = sessions.values.map(\.session) + retiring.map(\.old)
+        sessions.removeAll()
+        retiring.removeAll()
+        meterTask?.cancel()
+        meterTask = nil
+        guard !all.isEmpty else { return }
+        let group = DispatchGroup()
+        for session in all { session.stop(group: group) }
+        guard wait else { return }
+        if group.wait(timeout: .now() + .seconds(1)) == .timedOut {
+            log.error("teardown of \(all.count, privacy: .public) tap sessions didn't finish before quitting")
+        } else {
+            log.notice("stopped \(all.count, privacy: .public) tap sessions before quitting")
+        }
+    }
+
+    private func handle(_ state: TapSessionState, key: String, token: UUID) {
+        guard let running = sessions[key], running.token == token else { return }
+        switch state {
+        case .starting:
+            break
+        case .running(let tap, _):
+            formats[key] = tap
+            statuses[key] = running.session.meters.cycleCount > 0 ? .playing : .waiting
+        case .failed(let step, let status):
+            failedIdentities[key] = running.plan.identity
+            statuses[key] = .failed("Couldn't \(step): \(TapLog.status(status))")
+            sessions[key] = nil
+            for (index, r) in retiring.enumerated().reversed() where r.replacement === running.session {
+                r.old.stop()
+                retiring.remove(at: index)
+            }
+            levels[key] = nil
+            updateMeterTask()
+        case .stopped:
+            break
+        }
+    }
+
+    // MARK: Meters, permission and replacement, at 20 Hz while anything runs
+
+    private func updateMeterTask() {
+        let needed = !sessions.isEmpty || !retiring.isEmpty
+        if needed, meterTask == nil {
+            meterTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: Self.meterInterval)
+                    self?.tick()
+                }
+            }
+        } else if !needed, let task = meterTask {
+            task.cancel()
+            meterTask = nil
+            if !levels.isEmpty { levels.removeAll() }
+        }
+    }
+
+    private func tick() {
+        let now = Date()
+        var nextLevels = levels
+        for (key, running) in sessions {
+            let reading = running.session.meters.read()
+            let shown = max(reading.inputPeak, (nextLevels[key] ?? 0) * 0.85)
+            nextLevels[key] = shown < 0.001 ? 0 : shown
+            if reading.cycles > 0, statuses[key] == .waiting { statuses[key] = .playing }
+            if reading.audibleCycles > 0, permission != .granted {
+                permission = .granted
+                retriedOnActivation = false
+                defaults.set(true, forKey: Self.heardKey)
+                log.notice("\(running.plan.name, privacy: .public): the tap delivers audio, so System Audio Recording is on")
+            }
+            checkPermission(key, reading: reading, now: now)
+            let peaks = secondPeaks[key] ?? (0, 0)
+            secondPeaks[key] = (max(peaks.input, reading.inputPeak), max(peaks.output, reading.outputPeak))
+        }
+        for key in nextLevels.keys where sessions[key] == nil { nextLevels[key] = nil }
+        // Redraw only for a visible change.
+        if nextLevels.keys != levels.keys || nextLevels.contains(where: { abs($0.value - (levels[$0.key] ?? 0)) > 0.004 }) {
+            levels = nextLevels
+        }
+        advanceReplacements(now: now)
+        if testKey != nil, now.timeIntervalSince(lastSecondLog) >= 1 { logSecond(now: now) }
+    }
+
+    /// No status code says a tap is denied: every call returns noErr and the tap delivers zeros
+    /// (reported by developers; Apple's forums say there's no API to check). So: when a tapped app
+    /// reports it's playing, IO cycles arrive, and none has carried a non-zero sample for a few
+    /// seconds, conclude Patchbay can't hear it. Any non-zero sample, from any tap, means granted.
+    private func checkPermission(_ key: String, reading: TapMeters.Reading, now: Date) {
+        guard permission == .notDetermined else { return }
+        let playing = store.groups.contains { $0.ruleKey == key && $0.isPlaying }
+        guard playing, reading.cycles > 0, reading.audibleCycles == 0 else {
+            silentSince[key] = nil
+            return
+        }
+        let since = silentSince[key] ?? now
+        silentSince[key] = since
+        let limit = defaults.bool(forKey: Self.heardKey) ? Self.silenceBeforeDeniedOnceHeard : Self.silenceBeforeDenied
+        guard now.timeIntervalSince(since) >= limit else { return }
+        log.error("\(key, privacy: .public): \(reading.cycles, privacy: .public) IO cycles, all silent, over \(Int(limit), privacy: .public) s while the app plays. Concluding System Audio Recording is off for Patchbay; \(self.testKey == nil ? "stopping every tap" : "test mode keeps the taps running", privacy: .public)")
+        permission = .denied
+        silentSince.removeAll()
+        reconcile()
+    }
+
+    /// Crossfade from an old session to its replacement once the replacement reads the tap (or
+    /// after a timeout, when the app is quiet), then stop the old one.
+    private func advanceReplacements(now: Date) {
+        for index in retiring.indices.reversed() {
+            var r = retiring[index]
+            if let faded = r.fadedAt {
+                // Both gain ramps last one IO buffer; this is several.
+                if now.timeIntervalSince(faded) >= 0.1 {
+                    r.old.stop()
+                    retiring.remove(at: index)
+                }
+                continue
+            }
+            if r.replacement.meters.cycleCount > 0 || now.timeIntervalSince(r.since) >= Self.replaceTimeout {
+                r.replacement.meters.setHold(false)
+                r.old.meters.setHold(true)
+                r.fadedAt = now
+                retiring[index] = r
+            }
+        }
+        if retiring.isEmpty, sessions.isEmpty { updateMeterTask() }
+    }
+
+    /// The supervised test's once-a-second line per tapped app.
+    private func logSecond(now: Date) {
+        lastSecondLog = now
+        for (key, running) in sessions {
+            let peaks = secondPeaks[key] ?? (0, 0)
+            let cycles = running.session.meters.cycleCount
+            // A rebuilt session counts from zero again.
+            let previous = lastSecondCycles[key] ?? 0
+            let delta = cycles >= previous ? cycles - previous : cycles
+            lastSecondCycles[key] = cycles
+            let tapRate = formats[key].map { "\($0.sampleRate)" } ?? "?"
+            let deviceRate = store.snapshot.device(running.plan.destination).map { "\($0.nominalRate)" } ?? "?"
+            let gain = running.session.meters.gain
+            log.notice("\(running.plan.name, privacy: .public): peak in \(peaks.input, format: .fixed(precision: 4), privacy: .public) out \(peaks.output, format: .fixed(precision: 4), privacy: .public) gain \(gain, format: .fixed(precision: 3), privacy: .public), \(delta, privacy: .public) cycles/s (\(cycles, privacy: .public) total), tap \(tapRate, privacy: .public) Hz, \(running.plan.destinationName, privacy: .public) \(deviceRate, privacy: .public) Hz, permission \(self.permission.rawValue, privacy: .public)")
+        }
+        secondPeaks.removeAll()
+    }
+}
+
+extension TapSkipReason {
+    /// One line for the row, saying why Patchbay leaves the app alone.
+    var explanation: String {
+        switch self {
+        case .ownProcess: "Patchbay's own sound."
+        case .holdsDeviceExclusively(let device): "Has exclusive use of \(device), so Patchbay stays out of its way."
+        case .destinationHeld(let device, _): "\(device) is in exclusive use by another app. Choose another output."
+        case .noOutputDevice: "There's no output device to play it on."
+        }
+    }
+
+    /// Whether the volume and mute controls can do anything at all.
+    var disablesControls: Bool {
+        switch self {
+        case .ownProcess, .holdsDeviceExclusively: true
+        case .destinationHeld, .noOutputDevice: false
+        }
+    }
 }

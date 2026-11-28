@@ -5,6 +5,7 @@ import SwiftUI
 /// The popover: problems first, then outputs, inputs and the apps using audio.
 struct MenuBarView: View {
     @Environment(RoutingStore.self) private var store
+    @Environment(AppAudioController.self) private var appAudio
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -18,14 +19,16 @@ struct MenuBarView: View {
             if let error = store.lastError {
                 Label(error, systemImage: "xmark.octagon").font(.callout).foregroundStyle(.red)
             }
+            if appAudio.permission == .denied { CapturePermissionBanner() }
 
+            // Patchbay's own tap aggregates are private plumbing, not devices to choose.
             section("Output") {
-                ForEach(store.snapshot.outputDevices) { device in
+                ForEach(store.snapshot.outputDevices.filter { !$0.isTapAggregate }) { device in
                     DeviceChoice(device: device, role: .output)
                 }
             }
             section("Input") {
-                ForEach(store.snapshot.inputDevices) { device in
+                ForEach(store.snapshot.inputDevices.filter { !$0.isTapAggregate }) { device in
                     DeviceChoice(device: device, role: .input)
                 }
             }
@@ -34,11 +37,17 @@ struct MenuBarView: View {
                     Text("Nothing is playing or recording.").font(.callout).foregroundStyle(.secondary)
                 }
                 ForEach(store.activeGroups) { group in
-                    HStack(spacing: 8) {
-                        AppIcon(group: group, size: 16)
-                        Text(group.name).lineLimit(1)
-                        Spacer(minLength: 8)
-                        ActivitySummary(group: group)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 8) {
+                            AppIcon(group: group, size: 16)
+                            Text(group.name).lineLimit(1)
+                            Spacer(minLength: 8)
+                            ActivitySummary(group: group)
+                        }
+                        if showsControls(group) {
+                            CompactAppControls(state: appAudio.rowState(for: group, snapshot: store.snapshot))
+                                .padding(.leading, 24)
+                        }
                     }
                 }
             }
@@ -56,6 +65,14 @@ struct MenuBarView: View {
         }
         .padding(12)
         .frame(width: 360)
+    }
+
+    /// Volume belongs to apps that play, or that already have a rule; a recording-only app has
+    /// nothing to turn down.
+    private func showsControls(_ group: AppGroup) -> Bool {
+        guard group.kind == .app || group.kind == .sharedService, let key = group.ruleKey,
+              !group.pids.contains(store.snapshot.ownPID) else { return false }
+        return group.isPlaying || !appAudio.rule(for: key).isNeutral
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -103,5 +120,26 @@ private struct DeviceChoice: View {
             return "Can't be the \(role.defaultRole.label) while \(store.ownerName(owner)) has exclusive use"
         }
         return "Make this the \(role.defaultRole.label)"
+    }
+}
+
+/// Mute and volume for one app in the popover. The reason the controls are off is the tooltip,
+/// to keep each app to two lines.
+private struct CompactAppControls: View {
+    let state: AppAudioRowState
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let key = state.key {
+                MuteButton(key: key)
+                VolumeSlider(key: key).controlSize(.mini)
+                LevelMeter(key: key).frame(width: 44)
+            }
+            if state.noteIsError {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.caption)
+            }
+        }
+        .disabled(!state.isEnabled)
+        .help(state.disabledReason ?? state.note ?? "")
     }
 }
