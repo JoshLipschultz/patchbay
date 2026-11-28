@@ -14,15 +14,19 @@ public struct TapSessionSpec: Sendable, Hashable {
     /// Resample the tap to the destination's clock. Off when the destination is the device the app
     /// plays to: same clock, nothing to correct, and at gain 1 the samples pass unchanged.
     public var followsClock: Bool
+    /// Mute the app at its own device while tapped, so Patchbay's copy is the one heard. Off for a
+    /// tap that only listens: it leaves the app alone and should play at gain 0.
+    public var mutesApp: Bool
 
     public init(key: String, name: String, processObjectIDs: [AudioObjectID], destinationID: AudioObjectID,
-                destinationUID: String, followsClock: Bool) {
+                destinationUID: String, followsClock: Bool, mutesApp: Bool) {
         self.key = key
         self.name = name
         self.processObjectIDs = processObjectIDs
         self.destinationID = destinationID
         self.destinationUID = destinationUID
         self.followsClock = followsClock
+        self.mutesApp = mutesApp
     }
 }
 
@@ -53,8 +57,9 @@ public final class TapSession: @unchecked Sendable {
     /// Touched only on `queue`. That serial queue is why this class is @unchecked Sendable.
     private var chain: TapChain?
 
-    /// `hold` starts the session silent: it reads the tap (which mutes the app at its own device)
-    /// but plays nothing until `meters.setHold(false)`. Used to replace a session without a gap.
+    /// `hold` starts the session silent: it reads the tap (which mutes the app at its own device,
+    /// when `spec.mutesApp`) but plays nothing until `meters.setHold(false)`. Used to replace a
+    /// session without a gap.
     public init(spec: TapSessionSpec, gain: Float, hold: Bool, aggregateUIDPrefix: String,
                 onState: @escaping @Sendable (TapSessionState) -> Void) {
         self.spec = spec
@@ -83,7 +88,7 @@ public final class TapSession: @unchecked Sendable {
     private func setUp() {
         onState(.starting)
         let chain = TapChain(config: .init(
-            name: spec.name, processObjectIDs: spec.processObjectIDs, muteBehavior: .mutedWhenTapped,
+            name: spec.name, processObjectIDs: spec.processObjectIDs, muteBehavior: spec.mutesApp ? .mutedWhenTapped : .unmuted,
             clockDeviceID: spec.destinationID, clockDeviceUID: spec.destinationUID, followsClock: spec.followsClock,
             aggregateUID: aggregateUID, aggregateName: "Patchbay tap for \(spec.name)"), log: log)
         self.chain = chain

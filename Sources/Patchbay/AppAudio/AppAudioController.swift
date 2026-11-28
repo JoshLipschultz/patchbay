@@ -8,8 +8,12 @@ import RoutingKitTap
 /// Per-app volume, mute and rerouting, applied with process taps.
 ///
 /// Re-plans on every snapshot with the pure `TapPlanner` and makes the running sessions match:
-/// start what's new, apply gain changes live, replace a session whose processes or destination
-/// changed, stop the rest. Rules are saved in UserDefaults under `appRules`.
+/// start what's new, apply gain changes live, replace a session whose processes, destination or
+/// muting changed, stop the rest. Rules are saved in UserDefaults under `appRules`.
+///
+/// A tap mutes its app even when macOS won't let Patchbay hear it, so volume and output rules
+/// start with a tap that only listens, and switch to one that mutes once any tap has delivered a
+/// non-zero sample this run. Mute rules mute from the start.
 @MainActor
 @Observable
 final class AppAudioController {
@@ -35,13 +39,15 @@ final class AppAudioController {
     }
 
     static let rulesKey = "appRules"
-    /// Set once any tap on this Mac has delivered audio, so a later run asks for more evidence
-    /// before concluding the permission is off.
+    /// Set once any tap on this Mac has delivered audio, so a later run waits longer before
+    /// warning that the permission is off. Only the warning waits: it's stored by bundle ID while
+    /// the permission follows the code signature, so it is never taken as the permission itself.
     static let heardKey = "tapAudioHeard"
-    /// How long taps of playing apps may deliver only zeros before Patchbay concludes it can't
+    /// How long taps of playing apps may deliver only zeros before Patchbay warns that it can't
     /// hear them: long enough to ride out an app starting with a moment of digital silence. A
     /// paused player can keep its stream open and send zeros for longer, so once a tap has been
-    /// heard on this Mac, much longer.
+    /// heard on this Mac, much longer. Nothing is muted on this guess: until a tap is heard, only
+    /// mute rules mute.
     static let silenceBeforeDenied: TimeInterval = 6
     static let silenceBeforeDeniedOnceHeard: TimeInterval = 30
     /// How long a replacement session may take to start reading before the old one is stopped anyway.
@@ -78,7 +84,10 @@ final class AppAudioController {
     /// An old session kept playing while its replacement starts silent, so a rebuild neither
     /// lets the app through unchanged nor plays it twice.
     private struct Retiring {
-        let old: TapSession
+        /// The session being replaced, with its token and plan, so it can take over again if its
+        /// replacement fails.
+        let oldRunning: Running
+        var old: TapSession { oldRunning.session }
         let replacement: TapSession
         let since: Date
         var fadedAt: Date?
@@ -165,23 +174,26 @@ final class AppAudioController {
     }
 
     /// A tap delivered a non-zero sample, so System Audio Recording is on. Recordings report here
-    /// too; they only ever prove it's on, and never conclude it's off, which would stop every tap.
+    /// too; they only ever prove it's on, and never conclude it's off. Re-plans, so listening taps
+    /// become muting ones and their rules take effect.
     func noteCaptureHeard(from name: String) {
         guard permission != .granted else { return }
-        let wasDenied = permission == .denied
         permission = .granted
         retriedOnActivation = false
         defaults.set(true, forKey: Self.heardKey)
-        log.notice("\(name, privacy: .public): a tap delivers audio, so System Audio Recording is on")
-        if wasDenied { replan() }
+        log.notice("\(name, privacy: .public): a tap delivers audio, so System Audio Recording is on; applying volume and output rules")
+        replan()
     }
 
-    /// Forget the conclusion that taps can't hear anything and start the sessions again.
+    /// Forget the conclusion that taps can't hear anything and rebuild every session, in case the
+    /// permission was turned on since: whether a running tap starts delivering audio then is
+    /// unknown, while a new one is checked when it's made.
     func retry() {
         permission = .notDetermined
         failedIdentities.removeAll()
         silentSince.removeAll()
         log.notice("trying the taps again")
+        for (key, running) in sessions { replace(key, with: running.plan) }
         replan()
     }
 
@@ -193,23 +205,28 @@ final class AppAudioController {
     // MARK: Planning
 
     private func replan() {
-        let next = TapPlanner.plan(snapshot: store.snapshot, rules: rules, groups: store.groups)
+        let next = TapPlanner.plan(snapshot: store.snapshot, rules: rules, groups: store.groups,
+                                   captureConfirmed: permission == .granted)
         if next != plan { plan = next }
         reconcile()
     }
 
     private func reconcile() {
         guard !isTerminating else { return }
-        // Without permission a tap delivers only zeros and may still mute the app, so nothing runs
-        // until the person tries again. The supervised test keeps its taps, to hear whether a
-        // denied tap mutes the app and so a late answer to the prompt still turns into granted.
-        let wanted = permission == .denied && testKey == nil ? [:] : plan.taps
+        // Taps keep running when permission is inferred to be off: a mute rule's tap silences its
+        // app either way, and a volume or output rule's tap only listens until a tap is heard, so
+        // it leaves the app alone. The inference rests on silence and can be wrong (an idle app
+        // can hold its output open and send zeros), so it changes nothing that's playing.
+        let wanted = plan.taps
         for key in sessions.keys where wanted[key] == nil { stop(key) }
         for (key, tap) in wanted {
             if var running = sessions[key] {
+                // A rebuild that failed keeps the old session running; don't retry it on every
+                // snapshot, only once something about the plan changes again.
+                if running.plan.identity != tap.identity, failedIdentities[key] == tap.identity { continue }
                 if running.plan.identity == tap.identity {
                     if running.plan != tap {
-                        running.session.meters.setGain(tap.gain)
+                        running.session.meters.setGain(tap.playedGain)
                         running.plan = tap
                         sessions[key] = running
                     }
@@ -239,9 +256,9 @@ final class AppAudioController {
     private func start(_ key: String, _ tap: TapPlan, hold: Bool) -> TapSession {
         let spec = TapSessionSpec(key: key, name: tap.name, processObjectIDs: tap.processObjectIDs,
                                   destinationID: tap.destination.raw, destinationUID: tap.destinationUID,
-                                  followsClock: tap.followsClock)
+                                  followsClock: tap.followsClock, mutesApp: tap.mutesApp)
         let token = UUID()
-        let session = TapSession(spec: spec, gain: tap.gain, hold: hold, aggregateUIDPrefix: TapPlanner.aggregateUIDPrefix) {
+        let session = TapSession(spec: spec, gain: tap.playedGain, hold: hold, aggregateUIDPrefix: TapPlanner.aggregateUIDPrefix) {
             [weak self] state in
             Task { @MainActor in self?.handle(state, key: key, token: token) }
         }
@@ -253,15 +270,16 @@ final class AppAudioController {
     }
 
     private func replace(_ key: String, with tap: TapPlan) {
-        guard let old = sessions[key]?.session else { return }
-        log.notice("\(tap.name, privacy: .public): rebuilding for processes \(tap.processObjectIDs, privacy: .public) on \(tap.destinationUID, privacy: .public)")
+        guard let oldRunning = sessions[key] else { return }
+        let old = oldRunning.session
+        log.notice("\(tap.name, privacy: .public): rebuilding for processes \(tap.processObjectIDs, privacy: .public) on \(tap.destinationUID, privacy: .public), \(tap.mutesApp ? "muting" : "listening", privacy: .public)")
         // Any earlier replacement of this app that hasn't finished is superseded: stop it now.
         for (index, r) in retiring.enumerated().reversed() where r.replacement === old {
             r.old.stop()
             retiring.remove(at: index)
         }
         let replacement = start(key, tap, hold: true)
-        retiring.append(Retiring(old: old, replacement: replacement, since: Date()))
+        retiring.append(Retiring(oldRunning: oldRunning, replacement: replacement, since: Date()))
     }
 
     private func stop(_ key: String) {
@@ -306,12 +324,17 @@ final class AppAudioController {
             statuses[key] = running.session.meters.cycleCount > 0 ? .playing : .waiting
         case .failed(let step, let status):
             failedIdentities[key] = running.plan.identity
+            // A failed rebuild: the session it was replacing still applies the rule, so it stays.
+            if let index = retiring.firstIndex(where: { $0.replacement === running.session }) {
+                let r = retiring.remove(at: index)
+                r.old.meters.setHold(false)
+                sessions[key] = r.oldRunning
+                log.error("\(running.plan.name, privacy: .public): rebuilding failed (\(step, privacy: .public): \(TapLog.status(status), privacy: .public)); keeping the previous tap")
+                updateMeterTask()
+                return
+            }
             statuses[key] = .failed("Couldn't \(step): \(TapLog.status(status))")
             sessions[key] = nil
-            for (index, r) in retiring.enumerated().reversed() where r.replacement === running.session {
-                r.old.stop()
-                retiring.remove(at: index)
-            }
             levels[key] = nil
             updateMeterTask()
         case .stopped:
@@ -374,10 +397,10 @@ final class AppAudioController {
         silentSince[key] = since
         let limit = defaults.bool(forKey: Self.heardKey) ? Self.silenceBeforeDeniedOnceHeard : Self.silenceBeforeDenied
         guard now.timeIntervalSince(since) >= limit else { return }
-        log.error("\(key, privacy: .public): \(reading.cycles, privacy: .public) IO cycles, all silent, over \(Int(limit), privacy: .public) s while the app plays. Concluding System Audio Recording is off for Patchbay; \(self.testKey == nil ? "stopping every tap" : "test mode keeps the taps running", privacy: .public)")
+        log.error("\(key, privacy: .public): \(reading.cycles, privacy: .public) IO cycles, all silent, over \(Int(limit), privacy: .public) s while the app plays. Concluding System Audio Recording is off for Patchbay; mute rules keep muting, volume and output rules leave the app alone")
         permission = .denied
         silentSince.removeAll()
-        reconcile()
+        replan()
     }
 
     /// Crossfade from an old session to its replacement once the replacement reads the tap (or

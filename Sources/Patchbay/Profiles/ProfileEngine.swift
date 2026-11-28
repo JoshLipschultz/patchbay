@@ -41,6 +41,13 @@ final class ProfileEngine {
     @ObservationIgnored private var evaluationScheduled = false
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     @ObservationIgnored private var terminateObserver: NSObjectProtocol?
+    /// App rules this engine set and hasn't set back, saved across launches. AppAudioController
+    /// keeps them as ordinary saved rules, so a profile that was on when Patchbay quit would
+    /// otherwise leave its rules behind for good. At launch, those the active profile doesn't set
+    /// go back to neutral, but only if nobody has changed them since.
+    @ObservationIgnored private var appliedRules: [String: AppRule] = [:]
+    @ObservationIgnored private var leftoversChecked = false
+    static let appliedRulesKey = "profileAppliedRules"
 
     init(store: RoutingStore, appAudio: AppAudioController, settings: AppSettings) {
         self.store = store
@@ -50,6 +57,10 @@ final class ProfileEngine {
         library = ProfileLibrary()
         library = load()
         profiles = library.profiles
+        if let data = UserDefaults.standard.data(forKey: Self.appliedRulesKey),
+           let saved = try? JSONDecoder().decode([String: AppRule].self, from: data) {
+            appliedRules = saved
+        }
         store.snapshotHandlers.append { [weak self] snapshot in self?.snapshotChanged(snapshot) }
         terminateObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: nil, queue: .main
@@ -189,6 +200,16 @@ final class ProfileEngine {
         let decision = state.evaluate(library.profiles, in: snapshot, groups: store.groups)
         publish()
         guard let profile = library.profile(decision.activeID) else { return }
+        if !leftoversChecked {
+            leftoversChecked = true
+            // A rule changed since is the person's now: left as it is, and no longer tracked, so
+            // setting it to the same value by hand later doesn't make a launch reset it.
+            for (key, rule) in appliedRules where profile.appRules[key] == nil {
+                if appAudio.rule(for: key) == rule { appAudio.setRule(.neutral, for: key) }
+                appliedRules[key] = nil
+            }
+            saveAppliedRules()
+        }
 
         var actions: [ProfileAction] = []
         var plan: ProfilePlan?
@@ -224,7 +245,15 @@ final class ProfileEngine {
                 store.refreshSoon()
             case .setAppRule(let key, let rule):
                 appAudio.setRule(rule, for: key)
+                appliedRules[key] = rule.isNeutral ? nil : rule
+                saveAppliedRules()
             }
+        }
+    }
+
+    private func saveAppliedRules() {
+        if let data = try? JSONEncoder().encode(appliedRules) {
+            UserDefaults.standard.set(data, forKey: Self.appliedRulesKey)
         }
     }
 

@@ -59,7 +59,7 @@ final class TapChain {
     /// Creates the tap and the aggregate. On failure, whatever was created is torn down.
     func build() throws(TapFailure) {
         let name = config.name
-        log.notice("\(name, privacy: .public): start, processes \(self.config.processObjectIDs, privacy: .public), destination \(self.config.clockDeviceUID, privacy: .public) (\(self.config.clockDeviceID, privacy: .public)), follow clock \(self.config.followsClock, privacy: .public)")
+        log.notice("\(name, privacy: .public): start, processes \(self.config.processObjectIDs, privacy: .public), destination \(self.config.clockDeviceUID, privacy: .public) (\(self.config.clockDeviceID, privacy: .public)), follow clock \(self.config.followsClock, privacy: .public), \(self.config.muteBehavior == .unmuted ? "listening" : "muting", privacy: .public)")
 
         // CATapDescription.h: a stereo mixdown of the given process objects ("Mono sources will be
         // duplicated in both right and left channels"). mutedWhenTapped: "captured by the tap and

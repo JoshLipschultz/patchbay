@@ -252,7 +252,7 @@ struct ProfileEditor: View {
                 Text("App rules need System audio recording. macOS asks the first time one applies.")
             case .denied:
                 HStack(spacing: 4) {
-                    Text("App rules need System audio recording, which is turned off for Patchbay.")
+                    Text("Volume and output rules need System audio recording, which is turned off for Patchbay. Mute rules still apply.")
                     SettingsLink { Text("Open Settings") }.buttonStyle(.link)
                 }
             }

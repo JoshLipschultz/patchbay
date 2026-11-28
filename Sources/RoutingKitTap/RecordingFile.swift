@@ -146,10 +146,13 @@ public final class RecordingFile: @unchecked Sendable {
     public func close() -> OSStatus {
         guard !closed.exchange(true, ordering: .sequentiallyConsistent) else { return noErr }
         writing.store(false, ordering: .sequentiallyConsistent)
+        // No cap on the wait: the IOProc is stopped before this is called, so a write in flight
+        // is one call finishing. Disposing under it would free the file while it's in use.
         var waited = 0
-        while inFlight.load(ordering: .sequentiallyConsistent), waited < 1_000 {
+        while inFlight.load(ordering: .sequentiallyConsistent) {
             Thread.sleep(forTimeInterval: 0.001)
             waited += 1
+            if waited == 1_000 { log.error("\(self.url.lastPathComponent, privacy: .public): a write has been in flight for 1 s; still waiting before closing") }
         }
         let status = ExtAudioFileDispose(file)
         let c = counters.snapshot()

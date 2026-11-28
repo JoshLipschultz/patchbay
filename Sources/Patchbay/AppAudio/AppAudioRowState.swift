@@ -25,13 +25,16 @@ extension AppAudioController {
         } else if let held = TapPlanner.exclusiveDevice(of: group, in: snapshot) {
             // Known before any rule exists, so the controls are off from the start.
             state.disabledReason = TapSkipReason.holdsDeviceExclusively(deviceName: held.name).explanation
-        } else if permission == .denied {
-            state.disabledReason = "Paused while Patchbay can't hear other apps."
         } else if let reason = skipReason(for: key) {
             if reason.disablesControls { state.disabledReason = reason.explanation } else { state.note = reason.explanation }
         } else if case .failed(let message)? = status(for: key) {
             state.note = message
             state.noteIsError = true
+        } else if let plan = tapPlan(for: key), !plan.mutesApp {
+            // A tap that only listens: the rule waits until Patchbay can hear the app.
+            state.note = permission == .denied
+                ? "Mute works, but volume and output need System Audio Recording."
+                : "Applies once Patchbay hears the app play."
         } else if let plan = tapPlan(for: key), plan.requestedDeviceMissing {
             state.note = "The chosen output isn't connected, so it plays on \(plan.destinationName)."
         } else if status(for: key) == .starting {

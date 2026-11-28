@@ -15,9 +15,18 @@ public struct TapPlan: Sendable, Hashable {
     /// The device the app itself plays to, or the default output while it is idle, since that
     /// is where it will start.
     public var appDevice: DeviceID?
+    /// The rule's gain. What the session plays at is `playedGain`.
     public var gain: Float
     /// The rule names a device that isn't connected, so the app stays on its own device.
     public var requestedDeviceMissing: Bool
+    /// Whether the tap mutes the app at its own device (and Patchbay plays it instead), or only
+    /// listens. A tap mutes even when macOS won't let Patchbay hear it (it then hands over only
+    /// zeros), so a rule that has to play the app's audio waits until a tap has heard something.
+    /// A mute rule doesn't, since silence is what it asks for either way.
+    public var mutesApp: Bool
+
+    /// A listening tap plays nothing: the app is still heard on its own device.
+    public var playedGain: Float { mutesApp ? gain : 0 }
 
     /// The tap runs on the clock of the device the app plays to. When the destination is another
     /// device, the aggregate has to resample the tap to follow the destination's clock.
@@ -25,14 +34,18 @@ public struct TapPlan: Sendable, Hashable {
 
     /// What a running session is built from. A change here means a rebuild; a gain change
     /// alone is applied to the running session.
+    /// Muting is part of it: a tap's mute behaviour is set when it's made, so switching from
+    /// listening to muting is a rebuild, which crossfades like any other.
     public struct Identity: Sendable, Hashable {
         public var processObjectIDs: [UInt32]
         public var destinationUID: String
         public var followsClock: Bool
+        public var mutesApp: Bool
     }
 
     public var identity: Identity {
-        Identity(processObjectIDs: processObjectIDs, destinationUID: destinationUID, followsClock: followsClock)
+        Identity(processObjectIDs: processObjectIDs, destinationUID: destinationUID, followsClock: followsClock,
+                 mutesApp: mutesApp)
     }
 }
 
@@ -66,7 +79,10 @@ public enum TapPlanner {
     /// comes back in the next snapshot; the planner and the UI skip these devices.
     public static let aggregateUIDPrefix = "local.patchbay.tap."
 
-    public static func plan(snapshot: RoutingSnapshot, rules: [String: AppRule], groups: [AppGroup]) -> TapPlanResult {
+    /// `captureConfirmed`: a tap has delivered a non-zero sample since Patchbay started, so
+    /// System Audio Recording is on. Until then, only mute rules mute their app.
+    public static func plan(snapshot: RoutingSnapshot, rules: [String: AppRule], groups: [AppGroup],
+                            captureConfirmed: Bool) -> TapPlanResult {
         var result = TapPlanResult()
         // Two copies of an app at different paths are two groups with one rule key.
         var byKey: [String: [AppGroup]] = [:]
@@ -108,9 +124,17 @@ public enum TapPlanner {
                 destinationName: destination.name,
                 appDevice: appDevice,
                 gain: rule.effectiveGain,
-                requestedDeviceMissing: rule.outputDeviceUID != nil && requested == nil)
+                requestedDeviceMissing: rule.outputDeviceUID != nil && requested == nil,
+                mutesApp: mutesApp(gain: rule.effectiveGain, captureConfirmed: captureConfirmed))
         }
         return result
+    }
+
+    /// Muting an app whose audio Patchbay can't hear would silence it, which only a mute rule
+    /// wants. Seen on a real Mac: with System Audio Recording off, a volume rule at 0.25 left
+    /// Chrome silent, and every call returned noErr.
+    public static func mutesApp(gain: Float, captureConfirmed: Bool) -> Bool {
+        gain <= 0 || captureConfirmed
     }
 
     /// Where an app plays: the devices of its processes that are running output, else of any of

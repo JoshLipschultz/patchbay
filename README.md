@@ -77,11 +77,33 @@ Taps and recording (tested with Music and Chrome on the built-in speakers):
   at the aggregate's nominal rate; trusting the tap's format made a file play 1.84x too slowly.
 - Recordings verified: WAV 15.145 s of file for 15.139 s of IO; AAC (resampled to 44.1 kHz)
   15.157 s for 15.151 s. Quitting stops every tap with each call undone in order.
+- With System Audio Recording turned off (tccd: "Denied (System Set)"), every tap call still
+  returned noErr and IO ran at full rate; a 15 s recording of Chrome was 15.145 s of exact
+  zeros, and the recording showed "hearing nothing" 6 s in.
+- A denied tap still mutes: a volume rule (muted while tapped, gain 0.25) on Chrome with the
+  permission off silenced Chrome completely, since the tap hands over only zeros to play back.
+  Nothing reported an error. So volume and output rules now start with an unmuted tap at gain 0
+  and switch to a muting one only once a tap has heard audio; mute rules mute from the start.
+- With Don't Allow answered (tccd: "Denied (User Consent)"), that listening tap started at once,
+  ran 1065 IO cycles of exact zeros, and Patchbay concluded the permission was off at 6.2 s.
+  Chrome played at its usual volume throughout, and quitting undid every call in order.
+- With the permission on, the listening tap heard Chrome 0.2 s after it started. Patchbay built
+  the muting tap at once and stopped the listening one 0.15 s later, so Chrome was at full volume
+  for about a third of a second before the rule took hold. Output was then exactly a quarter of
+  the input (peak 0.3736 in, 0.0934 out), and Chrome came back to full volume on quit.
+- The permission is tied to the code signature. Each ad hoc rebuild is a new app to TCC: the
+  previous build's setting doesn't apply, and macOS asks again at the first tap.
+- coreaudiod asks tccd when the tap's aggregate is created, and while the prompt is open
+  `AudioDeviceCreateIOProcIDWithBlock` on that aggregate doesn't return. In one run the prompt
+  stayed open for 25 s, so no IO ran and the permission stayed undetermined; Chrome, under a
+  volume rule's listening tap, played at its usual volume. Patchbay then quit,
+  and its teardown, queued behind that call, didn't finish within its 1 s wait. The prompt stayed
+  on screen after Patchbay had gone, and its answer still reached tccd 4 s later.
 
 ## Not verified yet
 
-- Rerouting an app to another device, rebuilding a tap when an app's processes change, and the
-  "hearing nothing" path with System Audio Recording turned off. Test hooks:
+- Rerouting an app to another device, and rebuilding a tap when an app's processes change. Test
+  hooks:
   `-tapTestBundleID <id> -tapTestGain 0.25 [-tapTestOutputUID <uid>]` and
   `-recordTestBundleID <id> -recordTestSeconds 15 -recordTestFormat wav|m4a`; read the results
   with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchbay.prototype"'`.

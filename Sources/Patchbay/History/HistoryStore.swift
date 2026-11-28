@@ -23,9 +23,18 @@ final class HistoryStore {
         watchRetention()
     }
 
+    /// This run's start marker, held back until the run records something else, so launches where
+    /// nothing happened don't fill saved history with bare "started watching" rows.
+    private var pendingStart: [RoutingEvent] = []
+
     private func append(_ events: [RoutingEvent]) {
         guard settings.historyRetentionDays > 0 else { return }
-        file.append(HistoryLog.encode(events))
+        let starts = events.filter { $0.kind == .watcher }
+        let rest = events.filter { $0.kind != .watcher }
+        pendingStart += starts
+        guard !rest.isEmpty else { return }
+        file.append(HistoryLog.encode(pendingStart + rest))
+        pendingStart = []
     }
 
     /// Dropping retention to 0 deletes the file at once rather than at the next launch, since

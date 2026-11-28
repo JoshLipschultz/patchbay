@@ -5,8 +5,10 @@ final class TapPlannerTests: XCTestCase {
     private let dac = Fixture.device(Fixture.dac, "USB DAC", .usb, out: 2, in: 0)
     private let airPods = Fixture.device(Fixture.airPods, "AirPods Pro", .bluetooth, out: 2, in: 1)
 
-    private func plan(_ snapshot: RoutingSnapshot, _ rules: [String: AppRule]) -> TapPlanResult {
-        TapPlanner.plan(snapshot: snapshot, rules: rules, groups: AppGrouping.groups(in: snapshot))
+    private func plan(_ snapshot: RoutingSnapshot, _ rules: [String: AppRule],
+                      captureConfirmed: Bool = true) -> TapPlanResult {
+        TapPlanner.plan(snapshot: snapshot, rules: rules, groups: AppGrouping.groups(in: snapshot),
+                        captureConfirmed: captureConfirmed)
     }
 
     /// The speakers are free in these cases; the default fixture has rox holding them.
@@ -180,5 +182,55 @@ final class TapPlannerTests: XCTestCase {
         let chrome = groups.first { $0.name == "Google Chrome" }!
         XCTAssertEqual(TapPlanner.exclusiveDevice(of: rox, in: s)?.name, "MacBook Pro Speakers")
         XCTAssertNil(TapPlanner.exclusiveDevice(of: chrome, in: s))
+    }
+
+    // MARK: Muting only once Patchbay can hear
+
+    func testMuteRuleMutesBeforeAnythingIsHeard() throws {
+        let tap = try XCTUnwrap(plan(freeMac(), ["com.google.Chrome": AppRule(muted: true)], captureConfirmed: false)
+            .taps["com.google.Chrome"])
+        XCTAssertTrue(tap.mutesApp, "a denied tap still mutes, which is what a mute rule asks for")
+        XCTAssertEqual(tap.playedGain, 0)
+    }
+
+    func testVolumeRuleOnlyListensUntilATapIsHeard() throws {
+        let tap = try XCTUnwrap(plan(freeMac(), ["com.google.Chrome": AppRule(volume: 0.25)], captureConfirmed: false)
+            .taps["com.google.Chrome"])
+        XCTAssertFalse(tap.mutesApp, "muting while Patchbay may hear only zeros would silence the app")
+        XCTAssertEqual(tap.gain, 0.25)
+        XCTAssertEqual(tap.playedGain, 0, "the app is still heard on its own device, so Patchbay plays nothing")
+    }
+
+    func testRerouteOnlyListensUntilATapIsHeard() throws {
+        let snapshot = freeMac(extraDevices: [dac])
+        let tap = try XCTUnwrap(plan(snapshot, ["com.google.Chrome": AppRule(outputDeviceUID: "uid-\(Fixture.dac)")],
+                                     captureConfirmed: false).taps["com.google.Chrome"])
+        XCTAssertFalse(tap.mutesApp)
+        XCTAssertEqual(tap.destination, Fixture.dac, "the listening tap is already built on the destination")
+    }
+
+    func testConfirmedCaptureMutesAndPlaysAtTheRuleGain() throws {
+        let tap = try XCTUnwrap(plan(freeMac(), ["com.google.Chrome": AppRule(volume: 0.25)]).taps["com.google.Chrome"])
+        XCTAssertTrue(tap.mutesApp)
+        XCTAssertEqual(tap.playedGain, 0.25)
+    }
+
+    func testHearingTheAppChangesTheIdentitySoTheTapIsRebuilt() throws {
+        let rules = ["com.google.Chrome": AppRule(volume: 0.25)]
+        let listening = try XCTUnwrap(plan(freeMac(), rules, captureConfirmed: false).taps["com.google.Chrome"])
+        let muting = try XCTUnwrap(plan(freeMac(), rules, captureConfirmed: true).taps["com.google.Chrome"])
+        XCTAssertNotEqual(listening.identity, muting.identity)
+        var same = listening
+        same.mutesApp = true
+        XCTAssertEqual(same.identity, muting.identity, "nothing else differs")
+    }
+
+    func testMutingAVolumeRuleSwitchesToAMutingTap() throws {
+        let listening = try XCTUnwrap(plan(freeMac(), ["com.google.Chrome": AppRule(volume: 0.25)], captureConfirmed: false)
+            .taps["com.google.Chrome"])
+        let muted = try XCTUnwrap(plan(freeMac(), ["com.google.Chrome": AppRule(volume: 0.25, muted: true)],
+                                       captureConfirmed: false).taps["com.google.Chrome"])
+        XCTAssertNotEqual(listening.identity, muted.identity)
+        XCTAssertTrue(muted.mutesApp)
     }
 }

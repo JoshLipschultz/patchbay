@@ -59,7 +59,7 @@ private struct AppGroupRow: View {
 
     var body: some View {
         DisclosureGroup {
-            if offersControls, let key = group.ruleKey, appAudio.isTapped(key), let plan = appAudio.tapPlan(for: key) {
+            if offersControls, let key = group.ruleKey, appAudio.isTapped(key), let plan = appAudio.tapPlan(for: key), plan.mutesApp {
                 SignalPath(group: group, plan: plan)
                     .padding(.vertical, 6)
             }
@@ -343,7 +343,7 @@ struct CapturePermissionBanner: View {
             } icon: {
                 Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             }
-            Text("Its taps deliver only silence, which is what macOS does when System Audio Recording is off for Patchbay. Volume, mute and output changes are paused, so apps play as usual.")
+            Text("Its taps deliver only silence, which is what macOS does when System Audio Recording is off for Patchbay. Mute still works. Volume and output changes wait until it's on, so those apps play as usual.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
