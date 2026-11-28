@@ -21,6 +21,12 @@ public struct AppGroup: Sendable, Hashable, Identifiable {
     public var appBundlePath: String?
     public var processes: [AudioProcess]
 
+    /// The key app rules and profiles store this app under: the app bundle's identifier, shared by
+    /// its helpers, or the process bundle ID for anything else. Nil for processes with neither.
+    public var ruleKey: String? {
+        processes.lazy.compactMap { $0.appBundleID ?? $0.bundleID }.first
+    }
+
     public var isPlaying: Bool { processes.contains { $0.isRunningOutput } }
     public var isRecording: Bool { processes.contains { $0.isRunningInput } }
     public var isActive: Bool { isPlaying || isRecording }

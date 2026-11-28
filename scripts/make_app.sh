@@ -38,6 +38,10 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
+    <key>NSAudioCaptureUsageDescription</key><string>Patchbay taps an app's audio only to change its level, mute it or play it on another device, as you ask. Audio is processed in memory and never saved.</string>
+    <key>NSDesktopFolderUsageDescription</key><string>Patchbay reads the header of an audio file a playing app has open on your Desktop, to show its format. This is off unless you turn on file inspection.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>Patchbay reads the header of an audio file a playing app has open in Documents, to show its format. This is off unless you turn on file inspection.</string>
+    <key>NSDownloadsFolderUsageDescription</key><string>Patchbay reads the header of an audio file a playing app has open in Downloads, to show its format. This is off unless you turn on file inspection.</string>
 </dict>
 </plist>
 PLIST

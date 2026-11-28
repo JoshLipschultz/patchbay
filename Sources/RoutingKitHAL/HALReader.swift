@@ -71,6 +71,7 @@ public enum HALReader {
         return AudioProcess(
             objectID: id, pid: pid, bundleID: bundleID, executablePath: path,
             appBundlePath: appPath, appName: appPath.map(AppNames.shared.name),
+            appBundleID: appPath.flatMap(AppNames.shared.bundleID),
             isRunningInput: flag(id, HAL.address(kAudioProcessPropertyIsRunningInput)),
             isRunningOutput: flag(id, HAL.address(kAudioProcessPropertyIsRunningOutput)),
             inputDevices: devices(kAudioObjectPropertyScopeInput),
@@ -108,6 +109,16 @@ final class AppNames: @unchecked Sendable {
     static let shared = AppNames()
     private let lock = NSLock()
     private var cache: [String: String] = [:]
+    private var identifiers: [String: String?] = [:]
+
+    func bundleID(_ bundlePath: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = identifiers[bundlePath] { return cached }
+        let id = Bundle(path: bundlePath)?.bundleIdentifier
+        identifiers[bundlePath] = id
+        return id
+    }
 
     func name(_ bundlePath: String) -> String {
         lock.lock()

@@ -22,6 +22,12 @@ final class RoutingStore {
     @ObservationIgnored private var ownChanges: [OwnChange] = []
     @ObservationIgnored private let control = HALControl()
 
+    /// Called on every new state, after the store has updated. Feature controllers (taps,
+    /// profiles, aggregates) register here instead of editing this class.
+    @ObservationIgnored var snapshotHandlers: [@MainActor (RoutingSnapshot) -> Void] = []
+    /// Called with each batch of new events, oldest first. Saved history registers here.
+    @ObservationIgnored var eventHandlers: [@MainActor ([RoutingEvent]) -> Void] = []
+
     init() {
         let monitor = HALMonitor { [weak self] snapshot in
             guard let self else { return }
@@ -45,19 +51,41 @@ final class RoutingStore {
     private func apply(_ new: RoutingSnapshot) {
         let now = new.takenAt
         ownChanges.removeAll { now.timeIntervalSince($0.at) > EventDeriver.ownChangeWindow }
+        var derived: [RoutingEvent]
         if hasSnapshot {
             guard !new.sameState(as: snapshot) else { return }
-            let derived = EventDeriver.diff(from: snapshot, to: new, ownChanges: ownChanges, appName: Self.appName)
-            events.insert(contentsOf: derived.reversed(), at: 0)
-            if events.count > Self.historyLimit { events.removeLast(events.count - Self.historyLimit) }
+            derived = EventDeriver.diff(from: snapshot, to: new, ownChanges: ownChanges, appName: Self.appName)
         } else {
-            events = [.started(at: now, appName: Self.appName)]
+            derived = [.started(at: now, appName: Self.appName)]
             hasSnapshot = true
         }
+        events.insert(contentsOf: derived.reversed(), at: 0)
+        if events.count > Self.historyLimit { events.removeLast(events.count - Self.historyLimit) }
         snapshot = new
         groups = AppGrouping.groups(in: new)
         findings = Findings.derive(from: new, groups: groups)
+        for handler in snapshotHandlers { handler(new) }
+        if !derived.isEmpty { for handler in eventHandlers { handler(derived) } }
     }
+
+    /// Puts saved events from earlier runs after this run's, newest first overall.
+    func restoreHistory(_ past: [RoutingEvent]) {
+        let known = Set(events.map(\.id))
+        events.append(contentsOf: past.sorted { $0.time > $1.time }.filter { !known.contains($0.id) })
+        if events.count > Self.historyLimit { events.removeLast(events.count - Self.historyLimit) }
+    }
+
+    /// Record an event that didn't come from a snapshot diff, such as a profile switching on.
+    func record(_ event: RoutingEvent) {
+        events.insert(event, at: 0)
+        for handler in eventHandlers { handler([event]) }
+    }
+
+    /// Look a device up by UID, which survives reboots, unlike its object ID.
+    func device(uid: String) -> AudioDevice? { snapshot.devices.first { $0.uid == uid } }
+
+    /// Ask the monitor to read again soon, after a change made outside this store.
+    func refreshSoon() { monitor?.refreshSoon() }
 
     // MARK: Changes
 

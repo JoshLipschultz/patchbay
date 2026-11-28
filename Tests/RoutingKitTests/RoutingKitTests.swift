@@ -130,6 +130,17 @@ final class EventTests: XCTestCase {
                        ["rox released MacBook Pro Speakers"])
     }
 
+    /// Seen on the real Mac: quitting rox released the speakers and removed its process object
+    /// in the same snapshot.
+    func testOwnerQuittingReadsAsQuitNotRelease() {
+        let held = Fixture.mac(defaultOutput: nil)
+        var gone = later(Fixture.mac(speakersHog: nil))
+        gone.processes.removeAll { $0.pid == Fixture.rox.pid }
+        let exclusive = EventDeriver.diff(from: held, to: gone, ownChanges: []).filter { $0.kind == .exclusive }
+        XCTAssertEqual(exclusive.map(\.summary), ["rox quit, which released MacBook Pro Speakers"])
+        XCTAssertEqual(exclusive.first?.confidence, .certain)
+    }
+
     func testDefaultGoingToNoneAsExclusiveUseIsTakenIsLinkedToTheOwner() {
         let free = Fixture.mac(speakersHog: nil)
         let held = later(Fixture.mac(defaultOutput: nil))

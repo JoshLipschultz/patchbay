@@ -187,6 +187,8 @@ public struct AudioProcess: Sendable, Hashable, Identifiable {
     public var appBundlePath: String?
     /// The display name from that bundle's Info.plist.
     public var appName: String?
+    /// The bundle identifier of that outermost app, which helpers share. App rules key on it.
+    public var appBundleID: String?
     public var isRunningInput: Bool
     public var isRunningOutput: Bool
     public var inputDevices: [DeviceID]
@@ -196,8 +198,9 @@ public struct AudioProcess: Sendable, Hashable, Identifiable {
 
     public init(
         objectID: UInt32, pid: Int32, bundleID: String?, executablePath: String?,
-        appBundlePath: String? = nil, appName: String? = nil, isRunningInput: Bool = false,
-        isRunningOutput: Bool = false, inputDevices: [DeviceID] = [], outputDevices: [DeviceID] = []
+        appBundlePath: String? = nil, appName: String? = nil, appBundleID: String? = nil,
+        isRunningInput: Bool = false, isRunningOutput: Bool = false, inputDevices: [DeviceID] = [],
+        outputDevices: [DeviceID] = []
     ) {
         self.objectID = objectID
         self.pid = pid
@@ -205,6 +208,7 @@ public struct AudioProcess: Sendable, Hashable, Identifiable {
         self.executablePath = executablePath
         self.appBundlePath = appBundlePath
         self.appName = appName
+        self.appBundleID = appBundleID
         self.isRunningInput = isRunningInput
         self.isRunningOutput = isRunningOutput
         self.inputDevices = inputDevices

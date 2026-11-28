@@ -16,7 +16,9 @@ let package = Package(
     targets: [
         .target(name: "RoutingKit"),
         .target(name: "RoutingKitHAL", dependencies: ["RoutingKit"]),
-        .executableTarget(name: "Patchbay", dependencies: ["RoutingKit", "RoutingKitHAL"]),
+        // Process taps: per-app level, mute and rerouting. Needs System Audio Recording.
+        .target(name: "RoutingKitTap", dependencies: ["RoutingKit"]),
+        .executableTarget(name: "Patchbay", dependencies: ["RoutingKit", "RoutingKitHAL", "RoutingKitTap"]),
         // Prints the current state, and with --watch the events, without any UI.
         .executableTarget(name: "PatchbayDump", dependencies: ["RoutingKit", "RoutingKitHAL"]),
         .testTarget(name: "RoutingKitTests", dependencies: ["RoutingKit"]),

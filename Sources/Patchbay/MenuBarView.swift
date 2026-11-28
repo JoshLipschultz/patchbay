@@ -9,6 +9,11 @@ struct MenuBarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Sound").font(.headline)
+                Spacer()
+                ProfileChip()
+            }
             ForEach(store.findings.filter { $0.severity != .info }) { FindingBanner(finding: $0) }
             if let error = store.lastError {
                 Label(error, systemImage: "xmark.octagon").font(.callout).foregroundStyle(.red)

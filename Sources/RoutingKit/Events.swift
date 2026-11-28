@@ -1,7 +1,7 @@
 import Foundation
 
 /// How sure the attribution of an event is.
-public enum Confidence: String, Sendable, Hashable, Comparable {
+public enum Confidence: String, Sendable, Hashable, Comparable, Codable {
     /// The HAL names the process, or this app made the change itself.
     case certain
     /// Follows from a rule of the HAL, such as only an exclusive owner can change the format.
@@ -15,8 +15,8 @@ public enum Confidence: String, Sendable, Hashable, Comparable {
     public static func < (a: Confidence, b: Confidence) -> Bool { a.order < b.order }
 }
 
-public struct RoutingEvent: Sendable, Hashable, Identifiable {
-    public enum Kind: String, Sendable, Hashable, CaseIterable {
+public struct RoutingEvent: Sendable, Hashable, Identifiable, Codable {
+    public enum Kind: String, Sendable, Hashable, CaseIterable, Codable {
         case devices, defaults, exclusive, rates, activity, connections, watcher
     }
 
@@ -171,11 +171,19 @@ public enum EventDeriver {
                                                cause: name(p), confidence: .certain,
                                                reason: "The exclusive owner property names the process directly."))
                 case (let p?, nil):
+                    // The owner's process leaving the system in the same step means it quit; a
+                    // process's exclusive hold always ends with it.
+                    let quit = old.process(pid: p) != nil && new.process(pid: p) == nil
                     events.append(RoutingEvent(time: time, kind: .exclusive,
-                                               summary: "\(name(p)) released \(device.name)",
+                                               summary: quit
+                                                   ? "\(name(p)) quit, which released \(device.name)"
+                                                   : "\(name(p)) released \(device.name)",
                                                cause: name(p), confidence: .certain,
-                                               reason: "The exclusive owner went back to none. Only the owner can "
-                                                   + "release it, or it ends when the owner quits."))
+                                               reason: quit
+                                                   ? "\(name(p))'s process left the audio system in the same moment, "
+                                                       + "and an exclusive hold ends when its owner quits."
+                                                   : "The exclusive owner went back to none while \(name(p)) kept "
+                                                       + "running, so it let go itself. Only the owner can."))
                 case (let p?, let q?):
                     events.append(RoutingEvent(time: time, kind: .exclusive,
                                                summary: "Exclusive use of \(device.name) moved from \(name(p)) to \(name(q))",

@@ -3,33 +3,49 @@ import SwiftUI
 
 enum SidebarItem: Hashable {
     case device(DeviceID, DeviceRole)
+    case aggregate(DeviceID)
+    case newAggregate
     case apps
+    case profiles
     case history
+    case inspector
 }
 
 struct MainWindow: View {
     static let id = "main"
 
     @Environment(RoutingStore.self) private var store
+    @Environment(AppSettings.self) private var settings
     @State private var selection: SidebarItem?
 
     var body: some View {
         NavigationSplitView {
             List(selection: $selection) {
                 Section("Outputs") {
-                    ForEach(store.snapshot.outputDevices) { device in
+                    ForEach(store.snapshot.outputDevices.filter { $0.transport != .aggregate }) { device in
                         DeviceSidebarRow(device: device, role: .output).tag(SidebarItem.device(device.id, .output))
                     }
                 }
                 Section("Inputs") {
-                    ForEach(store.snapshot.inputDevices) { device in
+                    ForEach(store.snapshot.inputDevices.filter { $0.transport != .aggregate }) { device in
                         DeviceSidebarRow(device: device, role: .input).tag(SidebarItem.device(device.id, .input))
                     }
+                }
+                Section("Aggregates") {
+                    ForEach(store.snapshot.devices.filter { $0.transport == .aggregate && !$0.isHidden }) { device in
+                        DeviceSidebarRow(device: device, role: device.hasOutput ? .output : .input)
+                            .tag(SidebarItem.aggregate(device.id))
+                    }
+                    Label("New aggregate", systemImage: "plus").foregroundStyle(.secondary).tag(SidebarItem.newAggregate)
                 }
                 Section("System") {
                     Label("Apps", systemImage: "square.grid.2x2").tag(SidebarItem.apps)
                         .badge(store.activeGroups.count)
+                    Label("Profiles", systemImage: "slider.horizontal.3").tag(SidebarItem.profiles)
                     Label("History", systemImage: "clock.arrow.circlepath").tag(SidebarItem.history)
+                    if settings.developerMode {
+                        Label("Property inspector", systemImage: "list.bullet.rectangle").tag(SidebarItem.inspector)
+                    }
                 }
             }
             .navigationSplitViewColumnWidth(min: 200, ideal: 230)
@@ -60,6 +76,9 @@ struct MainWindow: View {
             switch UserDefaults.standard.string(forKey: "initialView") {
             case "apps": selection = .apps; return
             case "history": selection = .history; return
+            case "profiles": selection = .profiles; return
+            case "inspector": selection = .inspector; return
+            case "newAggregate": selection = .newAggregate; return
             default: break
             }
             if let first = store.snapshot.device(store.snapshot.defaultOutput) ?? store.snapshot.outputDevices.first {
@@ -73,8 +92,12 @@ struct MainWindow: View {
     @ViewBuilder private var detail: some View {
         switch selection {
         case .device(let id, let role): DeviceDetailView(deviceID: id, role: role)
+        case .aggregate(let id): AggregateDetailView(deviceID: id)
+        case .newAggregate: NewAggregateView()
         case .apps: AppsView()
+        case .profiles: ProfilesView()
         case .history: HistoryView()
+        case .inspector: InspectorView()
         case nil: ContentUnavailableView("Reading audio devices…", systemImage: "hifispeaker")
         }
     }
