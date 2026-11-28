@@ -3,16 +3,62 @@ import SwiftUI
 
 struct DeviceDetailView: View {
     @Environment(RoutingStore.self) private var store
+    @Environment(AppAudioController.self) private var appAudio
+    @Environment(AppSettings.self) private var settings
     let deviceID: DeviceID
     let role: DeviceRole
 
+    @State private var signal = SignalPathModel()
+    @State private var selectedStage: String?
+
     var body: some View {
-        if let device = store.snapshot.device(deviceID) {
-            content(device)
-        } else {
-            ContentUnavailableView("Device disconnected", systemImage: "cable.connector.slash",
-                                   description: Text("It left the device list. Pick another in the sidebar."))
+        Group {
+            if let device = store.snapshot.device(deviceID) {
+                content(device)
+            } else {
+                ContentUnavailableView("Device disconnected", systemImage: "cable.connector.slash",
+                                       description: Text("It left the device list. Pick another in the sidebar."))
+            }
         }
+        .task(id: SourceScan(pids: playingPIDs, enabled: role == .output && settings.inspectSourceFiles)) {
+            await signal.scanSources(pids: playingPIDs, enabled: role == .output && settings.inspectSourceFiles)
+        }
+        .task(id: role) {
+            if role == .input { await signal.watchTaps() } else { signal.stopWatchingTaps() }
+        }
+        .onDisappear { signal.stopWatchingTaps() }
+        .onChange(of: deviceID) { selectedStage = nil }
+    }
+
+    /// What decides the source-file scan; a change restarts it.
+    private struct SourceScan: Equatable {
+        var pids: Set<Int32>
+        var enabled: Bool
+    }
+
+    /// Every process of every app playing to this device. A helper may be the one with the file
+    /// open, so all of an app's processes are scanned, not only the one running output.
+    private var playingPIDs: Set<Int32> {
+        let groups = store.groups.filter { group in
+            group.processes.contains { $0.isRunningOutput && $0.outputDevices.contains(deviceID) }
+        }
+        return Set(groups.flatMap(\.pids)).subtracting([store.snapshot.ownPID])
+    }
+
+    private func signalPath(_ d: AudioDevice) -> SignalPath {
+        guard role == .output else { return SignalPath.input(device: d, snapshot: store.snapshot) }
+        var rules: [String: AppRule] = [:]
+        var levels: [String: Float] = [:]
+        for group in store.groups where group.isPlaying {
+            guard let key = group.ruleKey else { continue }
+            rules[key] = appAudio.rule(for: key)
+            levels[key] = appAudio.level(for: key)
+        }
+        // While inspection is on but the first scan hasn't finished (a few milliseconds), say
+        // no file is open rather than that inspection is off.
+        let sources = settings.inspectSourceFiles ? (signal.sources ?? [:]) : nil
+        return SignalPath.output(device: d, snapshot: store.snapshot, sources: sources, rules: rules,
+                                 levels: levels, permission: appAudio.permission)
     }
 
     private func content(_ d: AudioDevice) -> some View {
@@ -44,6 +90,30 @@ struct DeviceDetailView: View {
                     } else {
                         Text("None").foregroundStyle(.secondary)
                     }
+                }
+            }
+
+            let path = signalPath(d)
+            Section {
+                VStack(spacing: 12) {
+                    SignalPathDiagram(path: path, selection: $selectedStage)
+                    SignalPathLegend()
+                    StageInspectorPanel(stage: selectedStage.flatMap(path.stage(id:)))
+                }
+                .padding(.vertical, 6)
+            } header: {
+                Text("Signal path")
+            } footer: {
+                Text(role == .output
+                     ? "From each app to the speaker: where the audio is changed, and how each step is known."
+                     : "From the mic to each app recording it: where the audio is changed, and how each step is known.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if role == .input {
+                Section("Who's listening") {
+                    WhoIsListeningView(device: d, path: path, taps: signal.taps, tapsLoaded: signal.tapsLoaded)
                 }
             }
 
