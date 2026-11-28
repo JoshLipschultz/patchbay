@@ -164,10 +164,13 @@ public final class RecordingSession: @unchecked Sendable {
                 throw chain.fail("find the tap stream", kAudioHardwareUnspecifiedError)
             }
             // What the IOProc is handed for the tap, which is what the file is written from. Its rate
-            // is the aggregate's, which can differ from kAudioTapPropertyFormat when the aggregate
-            // converts the tap to its clock.
+            // is the aggregate's: every buffer in one IO cycle covers the same stretch of time, so the
+            // tap arrives at the aggregate's nominal rate, converted by the sub-tap's drift
+            // compensation. Seen on a real Mac: a 48 kHz tap in an aggregate clocked by 88.2 kHz
+            // speakers delivered 88,352 frames a second while the tap stream's own format still
+            // said 48 kHz, so trusting the stream format wrote a file that played 1.84x too slowly.
             let streamASBD = tap.left.buffer < streams.inputASBDs.count ? streams.inputASBDs[tap.left.buffer] : nil
-            let rate = streamASBD?.mSampleRate ?? (streams.rate > 0 ? streams.rate : chain.tapFormat.sampleRate)
+            let rate = streams.rate > 0 ? streams.rate : (streamASBD?.mSampleRate ?? chain.tapFormat.sampleRate)
             let split = tap.left.buffer != tap.right.buffer
             let channels = split ? 2 : UInt32(max(1, streams.inputs[tap.left.buffer]))
             let client = RecordingFile.float32(rate: rate, channels: channels, interleaved: !split)

@@ -227,14 +227,18 @@ public enum EventDeriver {
         let newProcs = Dictionary(new.processes.map { ($0.objectID, $0) }, uniquingKeysWith: { a, _ in a })
         for p in new.processes {
             let who = name(p.pid)
+            // Patchbay plays and records for its own taps and recordings; those are plumbing, and
+            // recordings record their own events.
+            let own = p.pid == new.ownPID
             guard let before = oldProcs[p.objectID] else {
                 events.append(RoutingEvent(time: time, kind: .connections, summary: "\(who) connected to audio",
                                            cause: who, confidence: .certain,
                                            reason: "A new process object appeared in the system's list."))
-                if p.isRunningOutput { events.append(activity(who, p, output: true, started: true, new, time)) }
-                if p.isRunningInput { events.append(activity(who, p, output: false, started: true, new, time)) }
+                if p.isRunningOutput, !own { events.append(activity(who, p, output: true, started: true, new, time)) }
+                if p.isRunningInput, !own { events.append(activity(who, p, output: false, started: true, new, time)) }
                 continue
             }
+            if own { continue }
             if before.isRunningOutput != p.isRunningOutput {
                 events.append(activity(who, p, output: true, started: p.isRunningOutput, new, time))
             }

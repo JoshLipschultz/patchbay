@@ -3,7 +3,8 @@
 A prototype macOS audio utility. It shows which devices exist and which are the defaults, who
 holds what exclusively, which apps play or record where, where along the way the audio is
 changed, and what changed and who most likely changed it. It can also set an app's level, mute
-it or play it on another device, build aggregate devices, and switch whole setups with profiles.
+it or play it on another device, record apps to files, build aggregate devices, and switch whole
+setups with profiles.
 
 Menu bar popover plus a window. Everything except per-app rules uses public CoreAudio HAL
 properties and needs no permission; per-app rules use process taps and need System Audio
@@ -65,15 +66,25 @@ Aggregates:
 - `ClockDevice` accepts an ordinary device's UID, and setting it doesn't turn on drift
   correction, contrary to the header.
 
-Taps:
+Taps and recording (tested with Music and Chrome on the built-in speakers):
 - No status code says System Audio Recording was denied: calls return noErr and the tap delivers
-  zeros. Patchbay infers the permission from whether it hears anything.
+  zeros. Patchbay infers the permission from whether it hears anything; it flipped to granted
+  about 3 s after launch, once the prompt was answered.
+- Two taps on one process work: a volume rule (muted while tapped, gain 0.25) and a recording
+  (unmuted) ran on Music together; the rule's output measured exactly a quarter of its input.
+- A tap reports its own format (48 kHz) but an aggregate clocked by a device at another rate
+  (the speakers at 88.2 kHz) hands it to the IOProc at the device's rate. Recordings are written
+  at the aggregate's nominal rate; trusting the tap's format made a file play 1.84x too slowly.
+- Recordings verified: WAV 15.145 s of file for 15.139 s of IO; AAC (resampled to 44.1 kHz)
+  15.157 s for 15.151 s. Quitting stops every tap with each call undone in order.
 
 ## Not verified yet
 
-- Taps have never run: the first one needs the System Audio Recording prompt. Run it with
-  `open build/Patchbay.app --args -tapTestBundleID <bundle id> -tapTestGain 0.25` while that
-  app plays, and watch `log stream --predicate 'subsystem == "local.patchbay.prototype"'`.
+- Rerouting an app to another device, rebuilding a tap when an app's processes change, and the
+  "hearing nothing" path with System Audio Recording turned off. Test hooks:
+  `-tapTestBundleID <id> -tapTestGain 0.25 [-tapTestOutputUID <uid>]` and
+  `-recordTestBundleID <id> -recordTestSeconds 15 -recordTestFormat wav|m4a`; read the results
+  with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchbay.prototype"'`.
 - A public aggregate across two output devices: which mode `stacked` really is, whether a mode
   change reaches the audio, and whether aggregates made through the API outlive Patchbay.
 - Profiles switching at runtime, restoring defaults on quit, Open at login, and the property

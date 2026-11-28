@@ -88,7 +88,8 @@ public enum Findings {
         }
 
         // Processes recording from something outside the public device list.
-        for group in groups where group.isRecordingFromUnlistedDevice {
+        // Patchbay itself records from its private tap aggregates, which the snapshot leaves out.
+        for group in groups where group.isRecordingFromUnlistedDevice && !group.pids.contains(snapshot.ownPID) {
             findings.append(Finding(
                 id: "unlisted-input:\(group.id)", severity: .info,
                 title: "\(group.name) is recording from a device that isn't listed",
