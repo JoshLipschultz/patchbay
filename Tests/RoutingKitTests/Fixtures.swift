@@ -17,11 +17,11 @@ enum Fixture {
     }
 
     static func process(_ objectID: UInt32, pid: Int32, bundleID: String?, path: String?,
-                        appName: String? = nil, output: [DeviceID] = [], input: [DeviceID] = [],
-                        playing: Bool = false, recording: Bool = false) -> AudioProcess {
+                        appName: String? = nil, appBundleID: String? = nil, output: [DeviceID] = [],
+                        input: [DeviceID] = [], playing: Bool = false, recording: Bool = false) -> AudioProcess {
         AudioProcess(objectID: objectID, pid: pid, bundleID: bundleID, executablePath: path,
                      appBundlePath: path.flatMap(AppGrouping.outermostAppBundle), appName: appName,
-                     isRunningInput: recording, isRunningOutput: playing,
+                     appBundleID: appBundleID, isRunningInput: recording, isRunningOutput: playing,
                      inputDevices: input, outputDevices: output)
     }
 

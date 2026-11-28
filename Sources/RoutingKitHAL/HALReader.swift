@@ -17,7 +17,9 @@ public enum HALReader {
         }
 
         return RoutingSnapshot(
-            devices: deviceIDs.map(device),
+            // Patchbay's own tap aggregates are private plumbing for per-app rules; other apps
+            // can't see them and they come and go with each tap, so they're left out.
+            devices: deviceIDs.map(device).filter { !$0.isTapAggregate },
             processes: processIDs.compactMap(process),
             defaultOutput: defaultDevice(kAudioHardwarePropertyDefaultOutputDevice),
             defaultInput: defaultDevice(kAudioHardwarePropertyDefaultInputDevice),

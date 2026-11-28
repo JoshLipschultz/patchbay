@@ -52,11 +52,18 @@ public enum AppGrouping {
     /// The outermost `.app` bundle in a path. A Chrome helper deep inside
     /// `/Applications/Google Chrome.app/Contents/Frameworks/…/Helper.app/…` resolves to
     /// `/Applications/Google Chrome.app`.
+    ///
+    /// Also matches `.app.bundle/`: Chrome runs its main process from a code-signing clone such as
+    /// `/private/var/folders/…/code_sign_clone.X/Google Chrome.app.bundle/Contents/MacOS/Google Chrome`
+    /// while its helpers still run from /Applications (seen on a real Mac).
     public static func outermostAppBundle(of path: String) -> String? {
-        guard let range = path.range(of: ".app/") ?? (path.hasSuffix(".app") ? path.range(of: ".app", options: .backwards) : nil) else {
-            return nil
+        let candidates = [".app/", ".app.bundle/"].compactMap { marker in
+            path.range(of: marker).map { (range: $0, marker: marker) }
         }
-        return String(path[..<range.lowerBound]) + ".app"
+        if let first = candidates.min(by: { $0.range.lowerBound < $1.range.lowerBound }) {
+            return String(path[..<first.range.upperBound].dropLast())
+        }
+        return path.hasSuffix(".app") ? path : nil
     }
 
     private static let sharedServices: [String: String] = [
@@ -76,7 +83,9 @@ public enum AppGrouping {
             // Apps inside /System/Library (Siri, Control Center) are part of macOS rather than
             // apps a person opens. /System/Applications holds the ones they do open.
             let kind: AppKind = app.hasPrefix("/System/Library/") ? .systemService : .app
-            return Identity(key: "app:" + app, name: name, kind: kind)
+            // Keyed by the app's bundle ID where there is one, so a clone of the app (Chrome's) and
+            // the original's helpers land in one group.
+            return Identity(key: "app:" + (process.appBundleID ?? app), name: name, kind: kind)
         }
 
         let isSystem = path.hasPrefix("/System/") || path.hasPrefix("/usr/")

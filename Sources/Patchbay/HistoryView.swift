@@ -1,7 +1,8 @@
 import RoutingKit
 import SwiftUI
 
-/// Events derived from snapshot changes since launch, newest first.
+/// Events newest first: this run's, then saved ones from earlier runs, with the moment this run
+/// began marked.
 struct HistoryView: View {
     @Environment(RoutingStore.self) private var store
     @State private var filter: Filter = .all
@@ -9,7 +10,7 @@ struct HistoryView: View {
     @State private var selection: RoutingEvent.ID?
 
     enum Filter: String, CaseIterable, Identifiable {
-        case all = "All", devices = "Devices", defaults = "Defaults", exclusive = "Exclusive", rates = "Rates", activity = "Apps"
+        case all = "All", devices = "Devices", defaults = "Defaults", exclusive = "Exclusive", rates = "Rates", activity = "Apps", profiles = "Profiles"
         var id: Self { self }
 
         func matches(_ kind: RoutingEvent.Kind) -> Bool {
@@ -20,22 +21,54 @@ struct HistoryView: View {
             case .exclusive: kind == .exclusive
             case .rates: kind == .rates
             case .activity: kind == .activity || kind == .connections
+            case .profiles: kind == .profiles
             }
         }
     }
 
+    /// Run starts stay in every filter, so the boundary between runs is always visible.
     private var rows: [RoutingEvent] {
-        store.events.filter { filter.matches($0.kind) && (showConnections || $0.kind != .connections || filter == .activity) }
+        store.events.filter { e in
+            e.isRunStart
+                || (filter.matches(e.kind) && (showConnections || e.kind != .connections || filter == .activity))
+        }
     }
 
+    /// The newest run start is this run's: restored events always come after this run's.
+    private var currentRunStart: RoutingEvent.ID? { store.events.first { $0.isRunStart }?.id }
+
     var body: some View {
+        let rows = rows
+        let currentRunStart = currentRunStart
+        let showsDates = rows.contains { !Calendar.current.isDateInToday($0.time) }
         VStack(spacing: 0) {
             Table(rows, selection: $selection) {
                 TableColumn("Time") { e in
-                    Text(e.time, format: .dateTime.hour().minute().second()).monospacedDigit()
+                    Group {
+                        if Calendar.current.isDateInToday(e.time) {
+                            Text(e.time, format: .dateTime.hour().minute().second())
+                        } else {
+                            Text(e.time, format: .dateTime.month(.abbreviated).day().hour().minute().second())
+                        }
+                    }
+                    .monospacedDigit()
                 }
-                .width(min: 70, ideal: 80, max: 90)
-                TableColumn("Event", value: \.summary)
+                .width(min: 70, ideal: showsDates ? 140 : 80, max: showsDates ? 170 : 90)
+                TableColumn("Event") { e in
+                    if e.id == currentRunStart {
+                        HStack(spacing: 6) {
+                            Image(systemName: "play.circle.fill").foregroundStyle(.tint)
+                            Text(e.summary).fontWeight(.semibold)
+                            Pill(text: "This run began", tint: .accentColor)
+                        }
+                        .help("Everything above happened since Patchbay started; below is saved history.")
+                    } else if e.isRunStart {
+                        Label(e.summary, systemImage: "play.circle").foregroundStyle(.secondary)
+                    } else {
+                        Text(e.summary)
+                    }
+                }
+                .width(min: 240, ideal: 340)
                 TableColumn("Cause") { e in
                     Text(e.cause ?? "Unknown").foregroundStyle(e.cause == nil ? .secondary : .primary)
                 }
@@ -69,4 +102,10 @@ struct HistoryView: View {
             }
         }
     }
+}
+
+private extension RoutingEvent {
+    /// The event that opens each run, as `RoutingEvent.started` makes it. Profile events share its
+    /// kind, so the summary decides.
+    @MainActor var isRunStart: Bool { kind == .watcher && summary == "\(RoutingStore.appName) started watching" }
 }

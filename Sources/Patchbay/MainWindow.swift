@@ -79,6 +79,10 @@ struct MainWindow: View {
             case "profiles": selection = .profiles; return
             case "inspector": selection = .inspector; return
             case "newAggregate": selection = .newAggregate; return
+            case "input":
+                if let input = store.snapshot.device(store.snapshot.defaultInput) {
+                    selection = .device(input.id, .input); return
+                }
             default: break
             }
             if let first = store.snapshot.device(store.snapshot.defaultOutput) ?? store.snapshot.outputDevices.first {
@@ -93,7 +97,7 @@ struct MainWindow: View {
         switch selection {
         case .device(let id, let role): DeviceDetailView(deviceID: id, role: role)
         case .aggregate(let id): AggregateDetailView(deviceID: id)
-        case .newAggregate: NewAggregateView()
+        case .newAggregate: NewAggregateView(onCreated: { selection = .aggregate($0) })
         case .apps: AppsView()
         case .profiles: ProfilesView()
         case .history: HistoryView()

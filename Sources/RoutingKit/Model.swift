@@ -282,11 +282,13 @@ public struct RoutingSnapshot: Sendable {
     }
 }
 
-/// "44.1 kHz", "48 kHz", "176.4 kHz".
+/// "44.1 kHz", "48 kHz", "176.4 kHz", "22.05 kHz", "11.025 kHz".
 public func formatRate(_ rate: Double) -> String {
     let k = rate / 1000
     if k == k.rounded() { return "\(Int(k)) kHz" }
-    return String(format: "%.1f kHz", k)
+    var digits = String(format: "%.3f", k)
+    while digits.hasSuffix("0") { digits.removeLast() }
+    return digits + " kHz"
 }
 
 /// A HAL four-character code as text: 0x626C746E is "bltn".

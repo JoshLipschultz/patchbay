@@ -208,6 +208,8 @@ final class FormattingTests: XCTestCase {
         XCTAssertEqual(formatRate(44_100), "44.1 kHz")
         XCTAssertEqual(formatRate(48_000), "48 kHz")
         XCTAssertEqual(formatRate(176_400), "176.4 kHz")
+        XCTAssertEqual(formatRate(22_050), "22.05 kHz")
+        XCTAssertEqual(formatRate(11_025), "11.025 kHz")
     }
 
     func testRateRangesExpand() {

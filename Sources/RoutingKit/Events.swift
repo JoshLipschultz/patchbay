@@ -17,7 +17,7 @@ public enum Confidence: String, Sendable, Hashable, Comparable, Codable {
 
 public struct RoutingEvent: Sendable, Hashable, Identifiable, Codable {
     public enum Kind: String, Sendable, Hashable, CaseIterable, Codable {
-        case devices, defaults, exclusive, rates, activity, connections, watcher
+        case devices, defaults, exclusive, rates, activity, connections, watcher, profiles
     }
 
     public var id = UUID()
@@ -51,6 +51,8 @@ public struct OwnChange: Sendable, Hashable {
     public enum What: Sendable, Hashable {
         case defaultDevice(DefaultRole, DeviceID)
         case rate(DeviceID, Double)
+        /// Output volume on the main element, 0...1.
+        case volume(DeviceID, Float)
     }
 
     public var what: What
@@ -64,6 +66,8 @@ public struct OwnChange: Sendable, Hashable {
         switch what {
         case .defaultDevice(let role, let device): snapshot.defaultDevice(role) == device
         case .rate(let device, let rate): snapshot.device(device)?.nominalRate == rate
+        // Devices quantise volume to their own steps, so close is applied.
+        case .volume(let device, let volume): snapshot.device(device)?.outputVolume.map { abs($0 - volume) < 0.02 } ?? false
         }
     }
 
@@ -81,6 +85,10 @@ public struct OwnChange: Sendable, Hashable {
         case .rate(let id, let rate):
             guard let device = snapshot.device(id) else { return "The device is no longer connected." }
             return "\(device.name) accepted \(formatRate(rate)) but is still at \(formatRate(device.nominalRate))."
+        case .volume(let id, let volume):
+            guard let device = snapshot.device(id) else { return "The device is no longer connected." }
+            guard let now = device.outputVolume else { return "\(device.name) has no volume control other apps can set." }
+            return "\(device.name) accepted \(Int((volume * 100).rounded()))% volume but is at \(Int((now * 100).rounded()))%."
         }
     }
 }

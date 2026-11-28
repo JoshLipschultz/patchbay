@@ -38,7 +38,8 @@ final class RoutingStore {
     }
 
     var blockingFindings: [Finding] { findings.filter { $0.severity == .blocking } }
-    var activeGroups: [AppGroup] { groups.filter(\.isActive) }
+    /// Apps playing or recording, not counting Patchbay itself, which plays while it taps.
+    var activeGroups: [AppGroup] { groups.filter { $0.isActive && !$0.pids.contains(snapshot.ownPID) } }
 
     func groups(using device: DeviceID) -> [AppGroup] {
         groups.filter { $0.outputDevices.contains(device) || $0.inputDevices.contains(device) }
@@ -91,6 +92,10 @@ final class RoutingStore {
 
     func setDefault(_ role: DefaultRole, to device: DeviceID) {
         apply(OwnChange(.defaultDevice(role, device), at: Date()), control.setDefault(role, to: device))
+    }
+
+    func setOutputVolume(_ volume: Float, on device: DeviceID) {
+        apply(OwnChange(.volume(device, volume), at: Date()), control.setOutputVolume(volume, on: device))
     }
 
     func setRate(_ rate: Double, on device: DeviceID) {
