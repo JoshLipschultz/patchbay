@@ -164,6 +164,18 @@ final class AppAudioController {
         }
     }
 
+    /// A tap delivered a non-zero sample, so System Audio Recording is on. Recordings report here
+    /// too; they only ever prove it's on, and never conclude it's off, which would stop every tap.
+    func noteCaptureHeard(from name: String) {
+        guard permission != .granted else { return }
+        let wasDenied = permission == .denied
+        permission = .granted
+        retriedOnActivation = false
+        defaults.set(true, forKey: Self.heardKey)
+        log.notice("\(name, privacy: .public): a tap delivers audio, so System Audio Recording is on")
+        if wasDenied { replan() }
+    }
+
     /// Forget the conclusion that taps can't hear anything and start the sessions again.
     func retry() {
         permission = .notDetermined
@@ -333,12 +345,7 @@ final class AppAudioController {
             let shown = max(reading.inputPeak, (nextLevels[key] ?? 0) * 0.85)
             nextLevels[key] = shown < 0.001 ? 0 : shown
             if reading.cycles > 0, statuses[key] == .waiting { statuses[key] = .playing }
-            if reading.audibleCycles > 0, permission != .granted {
-                permission = .granted
-                retriedOnActivation = false
-                defaults.set(true, forKey: Self.heardKey)
-                log.notice("\(running.plan.name, privacy: .public): the tap delivers audio, so System Audio Recording is on")
-            }
+            if reading.audibleCycles > 0 { noteCaptureHeard(from: running.plan.name) }
             checkPermission(key, reading: reading, now: now)
             let peaks = secondPeaks[key] ?? (0, 0)
             secondPeaks[key] = (max(peaks.input, reading.inputPeak), max(peaks.output, reading.outputPeak))

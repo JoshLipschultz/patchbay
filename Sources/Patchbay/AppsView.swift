@@ -89,6 +89,7 @@ private struct AppGroupRow: View {
                     }
                     Spacer()
                     ActivitySummary(group: group)
+                    if offersControls, let key = group.ruleKey { RecordButton(key: key, name: group.name) }
                 }
                 if offersControls {
                     AppAudioControls(state: appAudio.rowState(for: group, snapshot: store.snapshot))
@@ -326,21 +327,8 @@ struct LevelMeter: View {
 
     var body: some View {
         let level = appAudio.level(for: key)
-        let dB = level.map { $0 > 0 ? 20 * log10(Double($0)) : -.infinity }
-        let fraction = dB.map { max(0, min(1, ($0 + 60) / 60)) } ?? 0
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Capsule()
-                    .fill((dB ?? -100) > -3 ? Color.orange : Color.green)
-                    .frame(width: geometry.size.width * fraction)
-            }
-        }
-        .frame(height: 5)
-        .opacity(level == nil ? 0.5 : 1)
-        .help(level == nil ? "Level is measured while the app is tapped" : "Level before Patchbay's gain")
-        .accessibilityLabel("Level")
-        .accessibilityValue(dB.map { $0.isFinite ? String(format: "%.0f dB", $0) : "silent" } ?? "not measured")
+        PeakMeter(level: level)
+            .help(level == nil ? "Level is measured while the app is tapped" : "Level before Patchbay's gain")
     }
 }
 

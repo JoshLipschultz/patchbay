@@ -6,6 +6,7 @@ import SwiftUI
 struct MenuBarView: View {
     @Environment(RoutingStore.self) private var store
     @Environment(AppAudioController.self) private var appAudio
+    @Environment(RecordingController.self) private var recordings
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
@@ -32,6 +33,22 @@ struct MenuBarView: View {
                     DeviceChoice(device: device, role: .input)
                 }
             }
+            if recordings.isRecording {
+                section("Recording") {
+                    ForEach(recordings.active) { recording in
+                        HStack(spacing: 8) {
+                            Image(systemName: "record.circle.fill").foregroundStyle(.red)
+                            Text(recording.title).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Elapsed(since: recording.startedAt).font(.caption).foregroundStyle(.secondary)
+                            Button("Stop") { recordings.stop(recording.id) }
+                                .controlSize(.small)
+                                .disabled(recording.status == .stopping)
+                        }
+                        .help(recording.status.text(permission: appAudio.permission))
+                    }
+                }
+            }
             section("Apps using audio") {
                 if store.activeGroups.isEmpty {
                     Text("Nothing is playing or recording.").font(.callout).foregroundStyle(.secondary)
@@ -43,6 +60,9 @@ struct MenuBarView: View {
                             Text(group.name).lineLimit(1)
                             Spacer(minLength: 8)
                             ActivitySummary(group: group)
+                            if group.kind == .app || group.kind == .sharedService, let key = group.ruleKey {
+                                RecordButton(key: key, name: group.name)
+                            }
                         }
                         if showsControls(group) {
                             CompactAppControls(state: appAudio.rowState(for: group, snapshot: store.snapshot))

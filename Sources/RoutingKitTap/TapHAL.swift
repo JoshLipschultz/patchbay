@@ -2,10 +2,11 @@ import CoreAudio
 import Foundation
 import os
 
-/// One logger for everything tap-related, so the supervised test reads a single stream:
+/// One logger for volume taps and one for recordings, so each supervised test reads one stream:
 /// `log stream --predicate 'subsystem == "local.patchbay.prototype" AND category == "taps"'`.
 public enum TapLog {
     public static let logger = Logger(subsystem: "local.patchbay.prototype", category: "taps")
+    public static let recording = Logger(subsystem: "local.patchbay.prototype", category: "recording")
 
     /// "noErr", "'nope'", or the number when the code isn't four printable characters.
     public static func status(_ status: OSStatus) -> String {
@@ -25,7 +26,7 @@ public struct TapFormat: Sendable, Hashable, CustomStringConvertible {
     public var isFloat: Bool
     public var isInterleaved: Bool
 
-    init(_ asbd: AudioStreamBasicDescription) {
+    public init(_ asbd: AudioStreamBasicDescription) {
         sampleRate = asbd.mSampleRate
         channels = Int(asbd.mChannelsPerFrame)
         bitsPerChannel = Int(asbd.mBitsPerChannel)
@@ -103,12 +104,13 @@ enum TapHAL {
         return (list.map { Int($0.mNumberChannels) }, noErr)
     }
 
-    /// The virtual (IOProc-side) format of each stream in one direction.
-    static func streamFormats(_ device: AudioObjectID, _ scope: AudioObjectPropertyScope) -> [TapFormat] {
+    /// The virtual (IOProc-side) format of each stream in one direction: what the IOProc is
+    /// handed, which for a tap stream can differ in rate from kAudioTapPropertyFormat.
+    static func streamASBDs(_ device: AudioObjectID, _ scope: AudioObjectPropertyScope) -> [AudioStreamBasicDescription] {
         let (streams, _) = array(device, address(kAudioDevicePropertyStreams, scope), AudioStreamID.self)
         return streams.compactMap { stream in
             let (asbd, status) = value(stream, address(kAudioStreamPropertyVirtualFormat), initial: AudioStreamBasicDescription())
-            return status == noErr ? TapFormat(asbd) : nil
+            return status == noErr ? asbd : nil
         }
     }
 }

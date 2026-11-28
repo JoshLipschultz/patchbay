@@ -75,6 +75,8 @@ struct SettingsView: View {
                 Text("Signal path")
             }
 
+            RecordingSettingsSection()
+
             Section("When Patchbay quits") {
                 Toggle(isOn: $settings.restoreDefaultsOnQuit) {
                     Text("Put default devices back as they were at launch")

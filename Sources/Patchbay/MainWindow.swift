@@ -8,6 +8,7 @@ enum SidebarItem: Hashable {
     case apps
     case profiles
     case history
+    case recordings
     case inspector
 }
 
@@ -16,6 +17,7 @@ struct MainWindow: View {
 
     @Environment(RoutingStore.self) private var store
     @Environment(AppSettings.self) private var settings
+    @Environment(RecordingController.self) private var recordings
     @State private var selection: SidebarItem?
 
     var body: some View {
@@ -43,6 +45,8 @@ struct MainWindow: View {
                         .badge(store.activeGroups.count)
                     Label("Profiles", systemImage: "slider.horizontal.3").tag(SidebarItem.profiles)
                     Label("History", systemImage: "clock.arrow.circlepath").tag(SidebarItem.history)
+                    Label("Recordings", systemImage: "record.circle").tag(SidebarItem.recordings)
+                        .badge(recordings.active.count)
                     if settings.developerMode {
                         Label("Property inspector", systemImage: "list.bullet.rectangle").tag(SidebarItem.inspector)
                     }
@@ -76,6 +80,7 @@ struct MainWindow: View {
             switch UserDefaults.standard.string(forKey: "initialView") {
             case "apps": selection = .apps; return
             case "history": selection = .history; return
+            case "recordings": selection = .recordings; return
             case "profiles": selection = .profiles; return
             case "inspector": selection = .inspector; return
             case "newAggregate": selection = .newAggregate; return
@@ -101,6 +106,7 @@ struct MainWindow: View {
         case .apps: AppsView()
         case .profiles: ProfilesView()
         case .history: HistoryView()
+        case .recordings: RecordingsView()
         case .inspector: InspectorView()
         case nil: ContentUnavailableView("Reading audio devices…", systemImage: "hifispeaker")
         }
