@@ -41,12 +41,14 @@ struct MainWindow: View {
                     Label("New aggregate", systemImage: "plus").foregroundStyle(.secondary).tag(SidebarItem.newAggregate)
                 }
                 Section("System") {
-                    Label("Apps", systemImage: "square.grid.2x2").tag(SidebarItem.apps)
-                        .badge(store.activeGroups.count)
+                    // .badge before .tag: with the tag inside the badge, selecting the row through
+                    // accessibility (VoiceOver, Voice Control) reported success and changed nothing.
+                    Label("Apps", systemImage: "square.grid.2x2")
+                        .badge(store.activeGroups.count).tag(SidebarItem.apps)
                     Label("Profiles", systemImage: "slider.horizontal.3").tag(SidebarItem.profiles)
                     Label("History", systemImage: "clock.arrow.circlepath").tag(SidebarItem.history)
-                    Label("Recordings", systemImage: "record.circle").tag(SidebarItem.recordings)
-                        .badge(recordings.active.count)
+                    Label("Recordings", systemImage: "record.circle")
+                        .badge(recordings.active.count).tag(SidebarItem.recordings)
                     if settings.developerMode {
                         Label("Property inspector", systemImage: "list.bullet.rectangle").tag(SidebarItem.inspector)
                     }

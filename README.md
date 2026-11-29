@@ -15,15 +15,14 @@ swift test                                   # logic tests on fixtures
 swift run patchbay-dump                      # print the live state
 swift run patchbay-dump --watch 30 --processes
 swift run patchbay-dump --aggregate-selftest # private aggregate, edited and removed
-scripts/make_app.sh                          # build/Patchbay.app, signed with a development certificate if any
+scripts/make_app.sh                          # build/Patchbay.app (signing: see the script)
 scripts/make_tone_app.sh                     # build/ToneTest.app, an inaudible test tone
 swift Resources/AppIcon/make_icon.swift      # redraw the app icon (--alternates for the others)
 open build/Patchbay.app --args -initialView apps
 ```
 
 `-initialView` takes `apps`, `profiles`, `history`, `recordings`, `input`, `newAggregate` or
-`inspector`;
-`-developerMode YES` shows the property inspector for that run.
+`inspector`; `-developerMode YES` shows the property inspector for that run.
 
 ## Layout
 
@@ -35,7 +34,8 @@ open build/Patchbay.app --args -initialView apps
   on one serial queue); default devices, rate and volume; aggregates; the property catalog for
   the inspector; reading the format of files apps have open.
 - `RoutingKitTap`: process taps. A private tap and private aggregate per app, and a real-time
-  IOProc that applies gain and measures level.
+  IOProc that applies gain and measures level; recording sessions and the file writer; a
+  read-only probe of TCC's answer for System Audio Recording.
 - `Patchbay`: the SwiftUI app. `RoutingStore` holds the snapshot; feature controllers (app
   audio, profiles, aggregates, history) hook into it.
 - `PatchbayDump`: the same state as text, for debugging without the UI.
@@ -102,9 +102,9 @@ Taps and recording (tested with Music and Chrome on the built-in speakers):
 - coreaudiod asks tccd when the tap's aggregate is created, and while the prompt is open
   `AudioDeviceCreateIOProcIDWithBlock` on that aggregate doesn't return. In one run the prompt
   stayed open for 25 s, so no IO ran and the permission stayed undetermined; Chrome, under a
-  volume rule's listening tap, played at its usual volume. Patchbay then quit,
-  and its teardown, queued behind that call, didn't finish within its 1 s wait. The prompt stayed
-  on screen after Patchbay had gone, and its answer still reached tccd 4 s later.
+  volume rule's listening tap, played at its usual volume. Patchbay then quit, and its teardown,
+  queued behind that call, didn't finish within its 1 s wait. The prompt stayed on screen after
+  Patchbay had gone, and its answer still reached tccd 4 s later.
 
 Rebuilding taps, tested with ToneTest (below) at -80 dBFS, so nothing audible changed:
 - A second instance of the app joining and then leaving each rebuilt the tap for the new process
