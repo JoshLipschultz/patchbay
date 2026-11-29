@@ -112,7 +112,10 @@ struct SettingsView: View {
         switch appAudio.permission {
         case .granted: Pill(text: "Allowed", systemImage: "checkmark", tint: .green)
         case .denied: Pill(text: "Not allowed", tint: .orange)
-        case .notDetermined: Pill(text: "Not asked yet")
+        // Patchbay learns the answer only from what a tap hears, so before one runs it can't tell
+        // whether macOS has asked.
+        case .notDetermined: Pill(text: "Not checked yet")
+            .help("Patchbay finds out when an app rule first runs.")
         }
     }
 
