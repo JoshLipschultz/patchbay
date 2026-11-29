@@ -3,10 +3,11 @@ import Foundation
 /// What macOS's privacy database says about System Audio Recording for this app, through TCC's
 /// private preflight call. Read-only: preflight never shows a prompt.
 ///
-/// Private SPI, so for now Patchbay only logs it next to the inference from what taps hear, to
-/// learn whether it tracks the setting, including a change while Patchbay runs. Run from a shell,
-/// it answered 2 for audio capture and 0 for screen capture (granted to that shell's app), which
-/// suggests 0 granted, 1 denied, 2 not determined; the raw value is logged until that's settled.
+/// Private SPI, so Patchbay only logs it at launch next to the inference from what taps hear.
+/// Seen on macOS 27.2: 2 (not determined) while TCC's record didn't match the signature, 0 in a
+/// process started after the person allowed it. A process that was running when they allowed it
+/// kept answering 2, so the answer is cached per process: it can't notice a change mid-run. 1
+/// (denied) is assumed, not yet seen.
 public enum CapturePreflight {
     public enum Answer: String, Sendable {
         case granted, denied, notDetermined, unavailable

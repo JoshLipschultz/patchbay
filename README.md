@@ -97,14 +97,18 @@ Taps and recording (tested with Music and Chrome on the built-in speakers):
 - The permission is tied to the code signature. Each ad hoc rebuild is a new app to TCC: the
   previous build's setting doesn't apply, and macOS asks again at the first tap. `make_app.sh`
   now signs with an Apple Development certificate when there is one; its designated requirement
-  (bundle ID and certificate) is the same for every build, which should keep the setting across
-  rebuilds. Not yet confirmed.
+  (bundle ID and certificate) is the same for every build. Checked: after the person allowed it
+  once, a rebuild with a different CDHash got no prompt and tccd answered "Allowed (User
+  Consent)".
 - coreaudiod asks tccd when the tap's aggregate is created, and while the prompt is open
   `AudioDeviceCreateIOProcIDWithBlock` on that aggregate doesn't return. In one run the prompt
   stayed open for 25 s, so no IO ran and the permission stayed undetermined; Chrome, under a
   volume rule's listening tap, played at its usual volume. Patchbay then quit, and its teardown,
   queued behind that call, didn't finish within its 1 s wait. The prompt stayed on screen after
-  Patchbay had gone, and its answer still reached tccd 4 s later.
+  Patchbay had gone, and its answer still reached tccd 4 s later. Left open for 10 minutes in
+  another run, the call returned noErr after 60 s and `AudioDeviceStart` returned noErr after
+  30 s, with no IO; stopping the session then waited again on each call, about 3 minutes in
+  all. An answer given later applies to taps made after it.
 
 Rebuilding taps, tested with ToneTest (below) at -80 dBFS, so nothing audible changed:
 - A second instance of the app joining and then leaving each rebuilt the tap for the new process
@@ -116,6 +120,9 @@ Rebuilding taps, tested with ToneTest (below) at -80 dBFS, so nothing audible ch
   audible second instance joined, the rebuilt tap heard it within 0.06 s, so the permission
   flipped to on and the tap was rebuilt again as a muting one while the first rebuild was still
   handing over. Four sessions started and four stopped.
+- With `-tapTestFailRebuild YES`, the rebuilds to a muting tap, then for a second instance
+  joining and leaving, each failed and the listening tap kept running without a break (its IO
+  cycle count kept rising). One attempt per change, none on the snapshots in between.
 
 ## Testing taps without sound
 
@@ -131,16 +138,12 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
 - Rerouting an app to another device.
 - A public aggregate across two output devices: which mode `stacked` really is, whether a mode
   change reaches the audio, and whether aggregates made through the API outlive Patchbay.
-- A rebuild that fails: the tap it was replacing should keep running, and the failed plan
-  shouldn't be retried on every snapshot. `-tapTestFailRebuild YES` makes every replacement fail.
 - Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay
   doesn't check again, so a muting tap that then delivered zeros would silence its app until
-  Patchbay quits. TCC's private preflight call (`CapturePreflight`) is logged beside the
-  inference to learn whether it would notice. So far it answered 2 for a build whose signature
-  didn't match TCC's record for the bundle ID (made for an earlier ad hoc build, Allowed); tccd
-  logged "Auth Right: Unknown". So 2 is "not determined" for this signature; granted and denied
-  are unconfirmed. It's read at launch and on activation, and every 2 s while taps run only in
-  test mode.
+  Patchbay quits. TCC's private preflight call (`CapturePreflight`) can't close this: a process
+  keeps the answer it got first. It answered 2 (not determined) before the person allowed it and
+  went on answering 2 after, while a process started later answered 0. It's logged once at
+  launch, where it is right, and could replace the inference there; 1 (denied) is unconfirmed.
 - Profiles switching at runtime, restoring defaults on quit, Open at login, and the property
   inspector on a device held exclusively. Checked: rules a profile left behind at quit go back
   to neutral at the next launch unless changed since, and either way stop being tracked (by

@@ -75,9 +75,6 @@ final class AppAudioController {
     @ObservationIgnored private var failRebuildsForTesting = false
     @ObservationIgnored private var secondPeaks: [String: (input: Float, output: Float)] = [:]
     @ObservationIgnored private var lastSecondLog = Date()
-    /// TCC's own answer, logged only for comparison with the inference (see CapturePreflight).
-    @ObservationIgnored private var lastPreflight: String?
-    @ObservationIgnored private var lastPreflightCheck = Date.distantPast
     @ObservationIgnored private var lastSecondCycles: [String: UInt64] = [:]
 
     private struct Running {
@@ -130,7 +127,6 @@ final class AppAudioController {
         // it looks like silence.
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.checkPreflight("app became active")
                 guard let self, self.permission == .denied else { return }
                 let firstTime = !self.defaults.bool(forKey: Self.heardKey) && !self.retriedOnActivation
                 guard self.openedSettings || firstTime else { return }
@@ -139,7 +135,7 @@ final class AppAudioController {
                 self.retry()
             }
         })
-        checkPreflight("launch")
+        logPreflight()
         replan()
     }
 
@@ -389,24 +385,15 @@ final class AppAudioController {
         }
         advanceReplacements(now: now)
         if testKey != nil, now.timeIntervalSince(lastSecondLog) >= 1 { logSecond(now: now) }
-        // Polled only in supervised tests: it calls TCC SPI, and the point is to watch it change mid-run.
-        if testKey != nil, now.timeIntervalSince(lastPreflightCheck) >= 2 { checkPreflight("taps running") }
     }
 
-    /// Logs TCC's answer when it changes, beside what the taps have shown. Changes nothing.
-    private func checkPreflight(_ reason: String) {
-        lastPreflightCheck = Date()
-        Task.detached(priority: .utility) { [weak self] in
+    /// Logs TCC's answer at launch beside what the taps will show. Changes nothing. Read once:
+    /// a process keeps the answer it got first (see CapturePreflight).
+    private func logPreflight() {
+        Task.detached(priority: .utility) { [log] in
             let (answer, raw) = CapturePreflight.read()
-            await self?.notePreflight(answer, raw: raw, reason: reason)
+            log.notice("TCC preflight for System Audio Recording at launch: \(answer.rawValue, privacy: .public) (\(raw.map(String.init) ?? "no call", privacy: .public))")
         }
-    }
-
-    private func notePreflight(_ answer: CapturePreflight.Answer, raw: Int?, reason: String) {
-        let text = "\(answer.rawValue) (\(raw.map(String.init) ?? "no call"))"
-        guard text != lastPreflight else { return }
-        lastPreflight = text
-        log.notice("TCC preflight for System Audio Recording, \(reason, privacy: .public): \(text, privacy: .public); taps have shown \(self.permission.rawValue, privacy: .public)")
     }
 
     /// No status code says a tap is denied: every call returns noErr and the tap delivers zeros
