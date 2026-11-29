@@ -1,10 +1,16 @@
 #!/bin/bash
-# Assembles build/Patchbay.app from the release binary and signs it ad hoc.
+# Assembles build/Patchbay.app from the release binary and signs it.
 #
 #   scripts/make_app.sh               build, assemble, sign
 #   scripts/make_app.sh --skip-build  assemble from the release binary already built
 #
-# The script never launches the app.
+# Signing: with the first Apple Development certificate in the keychain, else ad hoc; set
+# PATCHBAY_SIGN_IDENTITY to a certificate's name or SHA-1, or to "-" for ad hoc. macOS ties
+# System Audio Recording to the signature: an ad hoc signature changes with every build, so each
+# build is asked again, while a certificate's stays the same.
+#
+# The icon comes from Resources/AppIcon/AppIcon.icns when it exists. The script never launches
+# the app.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,8 +25,14 @@ BIN="$(swift build -c release --package-path "$ROOT" --show-bin-path)/Patchbay"
 
 APP="$ROOT/build/Patchbay.app"
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Patchbay"
+
+ICON_KEY=""
+if [ -f "$ROOT/Resources/AppIcon/AppIcon.icns" ]; then
+    cp "$ROOT/Resources/AppIcon/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+    ICON_KEY="<key>CFBundleIconFile</key><string>AppIcon</string>"
+fi
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -35,10 +47,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>CFBundleVersion</key><string>$(date +%Y%m%d%H%M)</string>
+    $ICON_KEY
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
-    <key>NSAudioCaptureUsageDescription</key><string>Patchbay taps an app's audio only to change its level, mute it or play it on another device, as you ask. Audio is processed in memory and never saved.</string>
+    <key>NSAudioCaptureUsageDescription</key><string>Patchbay taps an app's audio to change its level, mute it or play it on another device, and to record it when you ask. Audio is processed in memory, and saved only to recordings you start.</string>
     <key>NSDesktopFolderUsageDescription</key><string>Patchbay reads the header of an audio file a playing app has open on your Desktop, to show its format. This is off unless you turn on file inspection.</string>
     <key>NSDocumentsFolderUsageDescription</key><string>Patchbay reads the header of an audio file a playing app has open in Documents, to show its format. This is off unless you turn on file inspection.</string>
     <key>NSDownloadsFolderUsageDescription</key><string>Patchbay reads the header of an audio file a playing app has open in Downloads, to show its format. This is off unless you turn on file inspection.</string>
@@ -48,6 +61,15 @@ PLIST
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 plutil -lint "$APP/Contents/Info.plist" > /dev/null
 
-codesign --force --sign - --identifier local.patchbay.prototype --timestamp=none "$APP"
+IDENTITY="${PATCHBAY_SIGN_IDENTITY:-}"
+if [ -z "$IDENTITY" ]; then
+    IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development: / {print $2; exit}')"
+fi
+IDENTITY="${IDENTITY:--}"
+codesign --force --sign "$IDENTITY" --identifier local.patchbay.prototype --timestamp=none "$APP"
 codesign --verify --strict "$APP"
-echo "assembled $APP"
+if [ "$IDENTITY" = "-" ]; then
+    echo "assembled $APP, signed ad hoc"
+else
+    echo "assembled $APP, signed with $(codesign -dvv "$APP" 2>&1 | awk -F= '/^Authority=/ {print $2; exit}')"
+fi

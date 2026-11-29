@@ -15,7 +15,7 @@ swift test                                   # logic tests on fixtures
 swift run patchbay-dump                      # print the live state
 swift run patchbay-dump --watch 30 --processes
 swift run patchbay-dump --aggregate-selftest # private aggregate, edited and removed
-scripts/make_app.sh                          # build/Patchbay.app, signed ad hoc
+scripts/make_app.sh                          # build/Patchbay.app, signed with a development certificate if any
 scripts/make_tone_app.sh                     # build/ToneTest.app, an inaudible test tone
 open build/Patchbay.app --args -initialView apps
 ```
@@ -94,7 +94,10 @@ Taps and recording (tested with Music and Chrome on the built-in speakers):
   for about a third of a second before the rule took hold. Output was then exactly a quarter of
   the input (peak 0.3736 in, 0.0934 out), and Chrome came back to full volume on quit.
 - The permission is tied to the code signature. Each ad hoc rebuild is a new app to TCC: the
-  previous build's setting doesn't apply, and macOS asks again at the first tap.
+  previous build's setting doesn't apply, and macOS asks again at the first tap. `make_app.sh`
+  now signs with an Apple Development certificate when there is one; its designated requirement
+  (bundle ID and certificate) is the same for every build, which should keep the setting across
+  rebuilds. Not yet confirmed.
 - coreaudiod asks tccd when the tap's aggregate is created, and while the prompt is open
   `AudioDeviceCreateIOProcIDWithBlock` on that aggregate doesn't return. In one run the prompt
   stayed open for 25 s, so no IO ran and the permission stayed undetermined; Chrome, under a
@@ -132,7 +135,9 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
 - Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay
   doesn't check again, so a muting tap that then delivered zeros would silence its app until
   Patchbay quits. TCC's private preflight call (`CapturePreflight`) is logged beside the
-  inference to learn whether it would notice.
+  inference to learn whether it would notice. So far it answered 2 for a build TCC had no
+  record of, which fits 2 meaning "not determined"; granted and denied are unconfirmed.
 - Profiles switching at runtime, restoring defaults on quit, Open at login, and the property
   inspector on a device held exclusively. Checked: rules a profile left behind at quit go back
-  to neutral at the next launch unless changed since (by seeding `profiles.json`).
+  to neutral at the next launch unless changed since, and either way stop being tracked (by
+  seeding `profiles.json`).
