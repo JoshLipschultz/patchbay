@@ -56,6 +56,9 @@ Exclusive use and defaults:
   and never appears as a process object, so "blocked" apps can't be listed.
 - While a device is held exclusively only its owner can change its format, so a rate change
   then is credited to the owner.
+- Restoring defaults on quit: Patchbay started with the AirPods as output, alerts and input;
+  with all three moved to the built-in devices, quitting put all three back. With the setting
+  off they stayed where they were moved.
 
 Processes:
 - A process becomes a HAL process object only once it does more than a one-shot read.
@@ -184,5 +187,4 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
   keeps the answer it got first. It answered 2 (not determined) before the person allowed it and
   went on answering 2 after, while a process started later answered 0. It's logged once at
   launch, where it is right, and could replace the inference there; 1 (denied) is unconfirmed.
-- Restoring defaults on quit (needs a second device to move them to), opening at login itself,
-  and the property inspector on a device held exclusively.
+- Opening at login itself, and the property inspector on a device held exclusively.
