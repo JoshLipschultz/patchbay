@@ -15,6 +15,8 @@ swift test                                   # logic tests on fixtures
 swift run patchbay-dump                      # print the live state
 swift run patchbay-dump --watch 30 --processes
 swift run patchbay-dump --aggregate-selftest # private aggregate, edited and removed
+swift run patchbay-dump --aggregate-selftest --second-output <uid>
+                                             # also two-output aggregates: which stacked value adds up channels
 scripts/make_app.sh                          # build/Patchbay.app (signing: see the script)
 scripts/make_tone_app.sh                     # build/ToneTest.app, an inaudible test tone
 swift Resources/AppIcon/make_icon.swift      # redraw the app icon (--alternates for the others)

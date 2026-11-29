@@ -9,6 +9,9 @@ import RoutingKitHAL
 // patchbay-dump --aggregate-selftest
 //                               make a private aggregate from the built-in speakers, read it,
 //                               change it, remove it, and check nothing else changed
+// patchbay-dump --aggregate-selftest --second-output UID
+//                               also make private two-output aggregates of the speakers and that
+//                               device, to see which "stacked" value adds their channels up
 
 let arguments = CommandLine.arguments
 if arguments.contains("--aggregate-selftest") { exit(AggregateSelfTest.run()) }
@@ -84,6 +87,15 @@ enum AggregateSelfTest {
 
         combinePass(speakers)
         mirrorPass(speakers)
+        if let index = arguments.firstIndex(of: "--second-output") {
+            let uid = arguments.dropFirst(index + 1).first ?? ""
+            guard let other = before.devices.first(where: { $0.uid == uid }), other.hasOutput, other.uid != speakers.uid,
+                  other.transport != .aggregate else {
+                print("\n--second-output needs the UID of another output that isn't an aggregate; got \"\(uid)\"")
+                return 1
+            }
+            twoOutputPass(speakers, other, before: before)
+        }
 
         let after = HALReader.snapshot()
         let changes = differences(before, after)
@@ -231,6 +243,60 @@ enum AggregateSelfTest {
             print("Drift with automatic plan (the clock needs none): "
                   + (composition.subDevice(speakers.uid)?.driftCompensation == true ? "on" : "off"))
         }
+    }
+
+    /// Two sub-devices: which "stacked" value adds their channels up, and whether a mode change on
+    /// a live aggregate changes the device apps see. Settles `AggregateMode(isStacked:)`: combine
+    /// should report the sum of the two devices' channels, mirror the larger of the two. The
+    /// channel counts come from the device's own streams (HALReader), not from the composition.
+    static func twoOutputPass(_ speakers: AudioDevice, _ other: AudioDevice, before: RoutingSnapshot) {
+        print("\n== Two outputs: \(speakers.name) (\(speakers.outputChannels) out, \(formatRate(speakers.nominalRate))) + "
+              + "\(other.name) (\(other.outputChannels) out, \(formatRate(other.nominalRate))) ==")
+        let sum = speakers.outputChannels + other.outputChannels
+        let larger = max(speakers.outputChannels, other.outputChannels)
+        let domains = [speakers.uid: HALAggregates.clockDomain(ofDeviceUID: speakers.uid),
+                       other.uid: HALAggregates.clockDomain(ofDeviceUID: other.uid)]
+        var seen: [AggregateMode: Int] = [:]
+        var followed: [AggregateMode: Bool] = [:]
+        func channels(_ uid: String) -> Int { HALReader.snapshot().devices.first { $0.uid == uid }?.outputChannels ?? 0 }
+        for mode in [AggregateMode.combine, .mirror] {
+            let draft = AggregateDraft(name: "Patchbay self-test two outputs", uid: "local.patchbay.selftest.\(UUID().uuidString)",
+                                       mode: mode, subDeviceUIDs: [speakers.uid, other.uid], clockUID: speakers.uid)
+            print("\n-- Made with stacked = \(mode.isStacked ? 1 : 0) (Patchbay's \(mode.label)) --")
+            withAggregate(draft, driftCorrected: draft.driftCorrected(clockDomains: domains)) { id in
+                let made = channels(draft.uid)
+                seen[mode] = made
+                print("The device has \(made) output channels (sum \(sum), larger \(larger))")
+                if let c = HALAggregates.composition(of: id) { describe(c) }
+                let flipped: AggregateMode = mode == .combine ? .mirror : .combine
+                edit(id, draft.uid, "Mode change to stacked = \(flipped.isStacked ? 1 : 0)", .mode(flipped)) { hal.setMode(flipped, of: id) }
+                let changed = poll(seconds: 2) { channels(draft.uid) != made }
+                let now = HALAggregates.deviceID(forUID: draft.uid)
+                followed[mode] = changed != nil
+                print("After the change: object \(now.map { "\($0)" } ?? "gone") (was \(id)), \(channels(draft.uid)) output channels, "
+                      + (changed.map { "changed after \(ms($0))" } ?? "unchanged after 2 s"))
+            }
+        }
+        print("\nstacked = 0 gave \(seen[.combine] ?? 0) channels, stacked = 1 gave \(seen[.mirror] ?? 0)")
+        if seen[.combine] == sum && seen[.mirror] == larger {
+            print("Mapping confirmed: stacked = 1 mirrors, stacked = 0 combines.")
+        } else if seen[.combine] == larger && seen[.mirror] == sum {
+            fail("mapping inverted: stacked = 0 mirrors and stacked = 1 combines; flip AggregateMode(isStacked:)")
+        } else {
+            fail("inconclusive: expected \(sum) and \(larger) channels")
+        }
+        if followed.values.contains(false) { fail("a mode change on a live aggregate didn't change the device's channels") }
+
+        // An aggregate can move a sub-device to its clock's rate. Put any rate it changed back, so
+        // the final check compares like with like.
+        let after = HALReader.snapshot()
+        for device in [speakers, other] {
+            guard let now = after.devices.first(where: { $0.uid == device.uid }), now.nominalRate != device.nominalRate else { continue }
+            let error = HALControl().setNominalRate(device.nominalRate, on: now.id)
+            print("\(device.name) was moved from \(formatRate(device.nominalRate)) to \(formatRate(now.nominalRate)); put back: "
+                  + (error.map { "refused \($0.code)" } ?? "noErr"))
+        }
+        _ = poll(seconds: 1) { HALReader.snapshot().devices.allSatisfy { d in before.devices.first { $0.uid == d.uid }.map { $0.nominalRate == d.nominalRate } ?? true } }
     }
 
     /// Creates the aggregate, waits for it to be listed, runs `body`, and destroys it whatever
