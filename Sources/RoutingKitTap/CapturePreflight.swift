@@ -13,7 +13,7 @@ public enum CapturePreflight {
         case granted, denied, notDetermined, unavailable
     }
 
-    private typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int
+    private typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int32
 
     private static let preflight: Preflight? = {
         guard let handle = dlopen("/System/Library/PrivateFrameworks/TCC.framework/Versions/A/TCC", RTLD_NOW),
@@ -24,7 +24,7 @@ public enum CapturePreflight {
     /// A round trip to tccd, so call it off the main thread.
     public static func read() -> (answer: Answer, raw: Int?) {
         guard let preflight else { return (.unavailable, nil) }
-        let raw = preflight("kTCCServiceAudioCapture" as CFString, nil)
+        let raw = Int(preflight("kTCCServiceAudioCapture" as CFString, nil))
         switch raw {
         case 0: return (.granted, raw)
         case 1: return (.denied, raw)

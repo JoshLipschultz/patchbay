@@ -63,7 +63,8 @@ plutil -lint "$APP/Contents/Info.plist" > /dev/null
 
 IDENTITY="${PATCHBAY_SIGN_IDENTITY:-}"
 if [ -z "$IDENTITY" ]; then
-    IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development: / {print $2; exit}')"
+    # `|| true`: no keychain (ssh, CI) or an early awk exit must fall back to ad hoc, not abort.
+    IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk '/"Apple Development: / {print $2; exit}' || true)"
 fi
 IDENTITY="${IDENTITY:--}"
 codesign --force --sign "$IDENTITY" --identifier local.patchbay.prototype --timestamp=none "$APP"

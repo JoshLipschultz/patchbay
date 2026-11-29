@@ -649,6 +649,20 @@ final class ProfileLeftoverTests: XCTestCase {
         XCTAssertEqual(settled.applied, ["music": half])
     }
 
+    func testARuleChangedByHandIsNoLongerTracked() {
+        let applied = ["music": muted, "zoom": half]
+        let owned = ProfilePlanner.stillApplied(applied, currentRule: { $0 == "music" ? .neutral : self.half })
+        XCTAssertEqual(owned, ["zoom": half], "unmuted by hand, so a later mute by hand isn't the profile's")
+    }
+
+    func testAMuteByHandAfterUnmutingIsNotResetAtLaunch() {
+        // Meeting muted Music; the person unmuted it, then later muted it again themselves.
+        let afterUnmute = ProfilePlanner.stillApplied(["music": muted], currentRule: { _ in .neutral })
+        let settled = ProfilePlanner.settleLeftovers(applied: afterUnmute, active: .makeDefault(),
+                                                     currentRule: { _ in self.muted })
+        XCTAssertEqual(settled.reset, [])
+    }
+
     func testARuleAlreadyBackToNeutralIsJustForgotten() {
         let settled = ProfilePlanner.settleLeftovers(applied: ["music": half], active: .makeDefault(),
                                                      currentRule: { _ in .neutral })

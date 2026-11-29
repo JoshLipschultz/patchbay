@@ -749,6 +749,14 @@ extension ProfilePlanner {
         }
     }
 
+    /// The rules the engine set that are still as it set them. One that differs was changed by
+    /// someone else since, so it's no longer the profile's to undo, even if it's later set back to
+    /// the same value by hand.
+    public static func stillApplied(_ applied: [String: AppRule],
+                                    currentRule: (String) -> AppRule) -> [String: AppRule] {
+        applied.filter { currentRule($0.key) == $0.value }
+    }
+
     /// App rules a profile set and hadn't set back when Patchbay quit, settled once at the next
     /// launch. Each one the active profile doesn't set goes back to neutral if it's still what the
     /// profile set; one changed since is the person's now, so it stays. Either way it's no longer

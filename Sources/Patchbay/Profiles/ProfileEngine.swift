@@ -208,6 +208,14 @@ final class ProfileEngine {
             appliedRules = settled.applied
             saveAppliedRules()
         }
+        // Stop tracking rules changed by hand since the engine set them. The planner sets nothing
+        // when a rule already matches its target, so without this a rule the person changed back
+        // would stay tracked and could be reset at a later launch.
+        let owned = ProfilePlanner.stillApplied(appliedRules, currentRule: { appAudio.rule(for: $0) })
+        if owned != appliedRules {
+            appliedRules = owned
+            saveAppliedRules()
+        }
 
         var actions: [ProfileAction] = []
         var plan: ProfilePlan?

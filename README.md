@@ -123,13 +123,22 @@ Rebuilding taps, tested with ToneTest (below) at -80 dBFS, so nothing audible ch
 - With `-tapTestFailRebuild YES`, the rebuilds to a muting tap, then for a second instance
   joining and leaving, each failed and the listening tap kept running without a break (its IO
   cycle count kept rising). One attempt per change, none on the snapshots in between.
+- A failed rebuild from a muting tap to a listening one (a mute rule turned into a volume rule
+  while the permission wasn't confirmed) stops the muting tap too, so the app plays as it would
+  without Patchbay instead of staying muted against the rule.
+- A rebuild started while the previous one hadn't taken over yet drops the unfinished one (it
+  stopped within 4 ms) and keeps the playing tap until the newest takes over (0.19 s later).
+- A real failure: two instances started and quit within a second, and a tap for a process list
+  that still named one that had just quit failed with `'!obj'`. The previous tap stayed, and the
+  next snapshot's rebuild, 40 ms later, worked.
 
 ## Testing taps without sound
 
 `scripts/make_tone_app.sh` builds `build/ToneTest.app` (bundle ID `local.patchbay.tonetest`),
 which plays a tone far below hearing whose every sample is non-zero (`-amplitude 0` sends exact
 zeros instead). Point the test hooks at it:
-`-tapTestBundleID <id> -tapTestGain 0.25 [-tapTestOutputUID <uid>] [-tapTestFailRebuild YES]`
+`-tapTestBundleID <id> -tapTestGain 0.25 [-tapTestOutputUID <uid>] [-tapTestFailRebuild YES]
+[-tapTestMuteFirst <seconds>]`
 and `-recordTestBundleID <id> -recordTestSeconds 15 -recordTestFormat wav|m4a`; read the results
 with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchbay.prototype"'`.
 

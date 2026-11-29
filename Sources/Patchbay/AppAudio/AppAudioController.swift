@@ -108,12 +108,21 @@ final class AppAudioController {
         // the arguments domain like `-initialView`.
         let args = UserDefaults.standard
         testKey = args.string(forKey: "tapTestBundleID").flatMap { $0.isEmpty ? nil : $0 }
+        // `-tapTestMuteFirst <seconds>`: the test rule starts muted and becomes the rule above after
+        // that long, so a rebuild from a muting tap to a listening one can be tested.
+        var unmuteLater: (rule: AppRule, after: Double)?
         if let testKey {
             let gain = args.string(forKey: "tapTestGain").flatMap(Float.init) ?? 1
             let uid = args.string(forKey: "tapTestOutputUID").flatMap { $0.isEmpty ? nil : $0 }
             let rule = AppRule(volume: max(0, min(1, gain)), outputDeviceUID: uid)
             rules[testKey] = rule.isNeutral ? nil : rule
             failRebuildsForTesting = args.bool(forKey: "tapTestFailRebuild")
+            let muteFirst = args.double(forKey: "tapTestMuteFirst")
+            if muteFirst > 0 {
+                rules[testKey] = AppRule(volume: rule.volume, muted: true, outputDeviceUID: uid)
+                unmuteLater = (rule, muteFirst)
+                log.notice("test mode: muted for the first \(muteFirst, privacy: .public) s")
+            }
             log.notice("test mode: \(testKey, privacy: .public) gain \(rule.volume, privacy: .public) output \(uid ?? "follow the app", privacy: .public)\(rule.isNeutral ? " (neutral: no tap)" : "", privacy: .public); rules are not saved this run")
         }
 
@@ -137,6 +146,13 @@ final class AppAudioController {
         })
         logPreflight()
         replan()
+        if let testKey, let unmuteLater {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(unmuteLater.after))
+                self?.log.notice("test mode: unmuting")
+                self?.setRule(unmuteLater.rule, for: testKey)
+            }
+        }
     }
 
     func rule(for key: String) -> AppRule { rules[key] ?? .neutral }
@@ -227,7 +243,12 @@ final class AppAudioController {
             if var running = sessions[key] {
                 // A rebuild that failed keeps the old session running; don't retry it on every
                 // snapshot, only once something about the plan changes again.
-                if running.plan.identity != tap.identity, failedIdentities[key] == tap.identity { continue }
+                if running.plan.identity != tap.identity, failedIdentities[key] == tap.identity {
+                    // Still give the kept session the latest level, when it mutes the same way.
+                    // (One that mutes while the rule doesn't was stopped when the rebuild failed.)
+                    if running.plan.mutesApp == tap.mutesApp { running.session.meters.setGain(tap.playedGain) }
+                    continue
+                }
                 if running.plan.identity == tap.identity {
                     if running.plan != tap {
                         running.session.meters.setGain(tap.playedGain)
@@ -275,16 +296,24 @@ final class AppAudioController {
     }
 
     private func replace(_ key: String, with tap: TapPlan) {
-        guard let oldRunning = sessions[key] else { return }
-        let old = oldRunning.session
+        guard let current = sessions[key] else { return }
         log.notice("\(tap.name, privacy: .public): rebuilding for processes \(tap.processObjectIDs, privacy: .public) on \(tap.destinationUID, privacy: .public), \(tap.mutesApp ? "muting" : "listening", privacy: .public)")
-        // Any earlier replacement of this app that hasn't finished is superseded: stop it now.
-        for (index, r) in retiring.enumerated().reversed() where r.replacement === old {
-            r.old.stop()
-            retiring.remove(at: index)
+        // The session that plays until the new one takes over. If the current one is itself a
+        // replacement that hasn't taken over yet, the one it was replacing is still the one
+        // playing: keep that, and drop the unfinished one, which is silent.
+        var playing = current
+        if let index = retiring.firstIndex(where: { $0.replacement === current.session }) {
+            let r = retiring.remove(at: index)
+            if r.fadedAt == nil {
+                log.notice("\(tap.name, privacy: .public): dropping the rebuild that hadn't taken over yet")
+                current.session.stop()
+                playing = r.oldRunning
+            } else {
+                r.old.stop()
+            }
         }
         let replacement = start(key, tap, hold: true)
-        retiring.append(Retiring(oldRunning: oldRunning, replacement: replacement, since: Date()))
+        retiring.append(Retiring(oldRunning: playing, replacement: replacement, since: Date()))
     }
 
     private func stop(_ key: String) {
@@ -329,14 +358,25 @@ final class AppAudioController {
             statuses[key] = running.session.meters.cycleCount > 0 ? .playing : .waiting
         case .failed(let step, let status):
             failedIdentities[key] = running.plan.identity
-            // A failed rebuild: the session it was replacing still applies the rule, so it stays.
+            // A failed rebuild: the session it was replacing stays, as close to the rule as it can
+            // get, unless it mutes the app while the rule no longer does. Keeping that one would
+            // silence the app against the rule, so it stops too and the app plays as it would
+            // without Patchbay.
             if let index = retiring.firstIndex(where: { $0.replacement === running.session }) {
                 let r = retiring.remove(at: index)
-                r.old.meters.setHold(false)
-                sessions[key] = r.oldRunning
-                log.error("\(running.plan.name, privacy: .public): rebuilding failed (\(step, privacy: .public): \(TapLog.status(status), privacy: .public)); keeping the previous tap")
-                updateMeterTask()
-                return
+                let wanted = running.plan
+                let failure = "\(step): \(TapLog.status(status))"
+                if r.oldRunning.plan.mutesApp, !wanted.mutesApp {
+                    r.old.stop()
+                    log.error("\(wanted.name, privacy: .public): rebuilding failed (\(failure, privacy: .public)); the previous tap mutes the app and the rule no longer does, so it stops too")
+                } else {
+                    if r.oldRunning.plan.mutesApp == wanted.mutesApp { r.old.meters.setGain(wanted.playedGain) }
+                    r.old.meters.setHold(false)
+                    sessions[key] = r.oldRunning
+                    log.error("\(wanted.name, privacy: .public): rebuilding failed (\(failure, privacy: .public)); keeping the previous tap")
+                    updateMeterTask()
+                    return
+                }
             }
             statuses[key] = .failed("Couldn't \(step): \(TapLog.status(status))")
             sessions[key] = nil
