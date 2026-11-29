@@ -68,6 +68,20 @@ Aggregates:
   resets every sub-device's drift correction; Patchbay re-applies it.
 - `ClockDevice` accepts an ordinary device's UID, and setting it doesn't turn on drift
   correction, contrary to the header.
+- A public aggregate made through the API outlives the process that made it. Created as device
+  124 by a process that then exited, it was still listed, as device 84: the object ID changes,
+  the UID stays. Another process removed it with `AudioHardwareDestroyAggregateDevice`.
+
+Profiles and login (no second device needed):
+- Switching at runtime: a profile triggered by that aggregate connecting turned on when it
+  appeared and set an app's rule (the tap started and became a muting one within 0.1 s), and
+  when it left Default turned on, the rule went back to normal and the tap stopped. Nothing was
+  left tracked afterwards.
+- Rules a profile left behind at quit go back to neutral at the next launch unless changed
+  since, and either way stop being tracked (by seeding `profiles.json`).
+- Open at login: turning it on registered Patchbay with Background Task Management as enabled
+  and allowed, with no approval asked of a certificate-signed build; turning it off left it
+  disabled. Whether it then opens at login wasn't tried.
 
 Taps and recording (tested with Music and Chrome on the built-in speakers):
 - No status code says System Audio Recording was denied: calls return noErr and the tap delivers
@@ -145,15 +159,13 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
 ## Not verified yet
 
 - Rerouting an app to another device.
-- A public aggregate across two output devices: which mode `stacked` really is, whether a mode
-  change reaches the audio, and whether aggregates made through the API outlive Patchbay.
+- A public aggregate across two output devices: which mode `stacked` really is, and whether a
+  mode change reaches the audio.
 - Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay
   doesn't check again, so a muting tap that then delivered zeros would silence its app until
   Patchbay quits. TCC's private preflight call (`CapturePreflight`) can't close this: a process
   keeps the answer it got first. It answered 2 (not determined) before the person allowed it and
   went on answering 2 after, while a process started later answered 0. It's logged once at
   launch, where it is right, and could replace the inference there; 1 (denied) is unconfirmed.
-- Profiles switching at runtime, restoring defaults on quit, Open at login, and the property
-  inspector on a device held exclusively. Checked: rules a profile left behind at quit go back
-  to neutral at the next launch unless changed since, and either way stop being tracked (by
-  seeding `profiles.json`).
+- Restoring defaults on quit (needs a second device to move them to), opening at login itself,
+  and the property inspector on a device held exclusively.
