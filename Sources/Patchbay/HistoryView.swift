@@ -59,7 +59,7 @@ struct HistoryView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "play.circle.fill").foregroundStyle(.tint)
                             Text(e.summary).fontWeight(.semibold)
-                            Pill(text: "This run began", tint: .accentColor)
+                            Pill(text: "This run", tint: .accentColor)
                         }
                         .help("Everything above happened since Patchbay started; below is saved history.")
                     } else if e.isRunStart {

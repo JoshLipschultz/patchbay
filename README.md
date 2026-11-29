@@ -17,6 +17,7 @@ swift run patchbay-dump --watch 30 --processes
 swift run patchbay-dump --aggregate-selftest # private aggregate, edited and removed
 scripts/make_app.sh                          # build/Patchbay.app, signed with a development certificate if any
 scripts/make_tone_app.sh                     # build/ToneTest.app, an inaudible test tone
+swift Resources/AppIcon/make_icon.swift      # redraw the app icon (--alternates for the others)
 open build/Patchbay.app --args -initialView apps
 ```
 
