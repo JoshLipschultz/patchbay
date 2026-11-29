@@ -54,13 +54,13 @@ struct AppsView: View {
         .confirmationDialog(resetTitle, isPresented: $confirmingReset) {
             Button("Reset All", role: .destructive) { appAudio.resetAllRules() }
         } message: {
-            Text("Their volume, mute and output go back to normal, including apps that aren't running, and Patchbay stops tapping them.")
+            Text("Volume, mute and output go back to normal for every app Patchbay changes, including apps that aren't running, and Patchbay stops tapping them.")
         }
     }
 
     private var resetTitle: String {
         let count = appAudio.rules.count
-        return count == 1 ? "Reset the app Patchbay changes?" : "Reset all \(count) apps Patchbay changes?"
+        return count == 1 ? "Put 1 app back to normal?" : "Put all \(count) apps back to normal?"
     }
 }
 
@@ -116,6 +116,7 @@ private struct AppGroupRow: View {
                 }
             }
         }
+        .disclosureGroupStyle(AppRowDisclosureStyle())
     }
 
     private var subtitle: String {
@@ -125,6 +126,35 @@ private struct AppGroupRow: View {
         case .sharedService: return "\(count) · plays for several apps; which one is a guess"
         case .systemService: return "\(count) · part of macOS"
         case .commandLine: return "\(count) · no app bundle"
+        }
+    }
+}
+
+/// A disclosure whose label keeps its controls apart. The List's own disclosure reads the whole
+/// label as one element, which merged an app's name and every control into a single "slider":
+/// VoiceOver couldn't reach mute, output, record or reset, and a click through accessibility
+/// landed on the volume.
+private struct AppRowDisclosureStyle: DisclosureGroupStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .top, spacing: 4) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { configuration.isExpanded.toggle() }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 90 : 0))
+                        .frame(width: 14, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(configuration.isExpanded ? "Hide processes" : "Show processes")
+                configuration.label
+            }
+            if configuration.isExpanded {
+                configuration.content.padding(.leading, 18)
+            }
         }
     }
 }
