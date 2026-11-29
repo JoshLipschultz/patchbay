@@ -99,15 +99,16 @@ final class AppAudioController {
         self.store = store
         self.settings = settings
         defaults = .standard
-        if let data = defaults.data(forKey: Self.rulesKey),
+
+        // `-tapTestBundleID com.example.app -tapTestGain 0.5 [-tapTestOutputUID <uid>]`, read from
+        // the arguments domain like `-initialView`. A test run leaves the saved rules alone both
+        // ways: it doesn't apply them, so only the test app is tapped, and it doesn't save.
+        let args = UserDefaults.standard
+        testKey = args.string(forKey: "tapTestBundleID").flatMap { $0.isEmpty ? nil : $0 }
+        if testKey == nil, let data = defaults.data(forKey: Self.rulesKey),
            let saved = try? JSONDecoder().decode([String: AppRule].self, from: data) {
             rules = saved.filter { !$0.value.isNeutral }
         }
-
-        // `-tapTestBundleID com.example.app -tapTestGain 0.5 [-tapTestOutputUID <uid>]`, read from
-        // the arguments domain like `-initialView`.
-        let args = UserDefaults.standard
-        testKey = args.string(forKey: "tapTestBundleID").flatMap { $0.isEmpty ? nil : $0 }
         // `-tapTestMuteFirst <seconds>`: the test rule starts muted and becomes the rule above after
         // that long, so a rebuild from a muting tap to a listening one can be tested.
         var unmuteLater: (rule: AppRule, after: Double)?
@@ -123,7 +124,7 @@ final class AppAudioController {
                 unmuteLater = (rule, muteFirst)
                 log.notice("test mode: muted for the first \(muteFirst, privacy: .public) s")
             }
-            log.notice("test mode: \(testKey, privacy: .public) gain \(rule.volume, privacy: .public) output \(uid ?? "follow the app", privacy: .public)\(rule.isNeutral ? " (neutral: no tap)" : "", privacy: .public); rules are not saved this run")
+            log.notice("test mode: \(testKey, privacy: .public) gain \(rule.volume, privacy: .public) output \(uid ?? "follow the app", privacy: .public)\(rule.isNeutral ? " (neutral: no tap)" : "", privacy: .public); saved rules are neither applied nor changed this run")
         }
 
         store.snapshotHandlers.append { [weak self] _ in self?.replan() }
@@ -160,6 +161,18 @@ final class AppAudioController {
     func setRule(_ rule: AppRule, for key: String) {
         rules[key] = rule.isNeutral ? nil : rule
         if failedIdentities[key] != nil { failedIdentities[key] = nil }
+        save()
+        replan()
+    }
+
+    /// Back to normal: no rule, so no tap, and the app plays as it would without Patchbay.
+    func resetRule(for key: String) { setRule(.neutral, for: key) }
+
+    /// Every app back to normal, running or not.
+    func resetAllRules() {
+        guard !rules.isEmpty else { return }
+        rules = [:]
+        failedIdentities = [:]
         save()
         replan()
     }

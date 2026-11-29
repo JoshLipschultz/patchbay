@@ -7,6 +7,7 @@ struct AppsView: View {
     @Environment(RoutingStore.self) private var store
     @Environment(AppAudioController.self) private var appAudio
     @State private var showSystem = false
+    @State private var confirmingReset = false
 
     var body: some View {
         let groups = store.groups
@@ -42,6 +43,24 @@ struct AppsView: View {
         }
         .navigationTitle("Apps")
         .navigationSubtitle("\(groups.count) apps from \(store.snapshot.processes.count) processes")
+        .toolbar {
+            ToolbarItem {
+                Button("Reset All", systemImage: "arrow.counterclockwise") { confirmingReset = true }
+                    .disabled(appAudio.rules.isEmpty)
+                    .help(appAudio.rules.isEmpty ? "No app has a volume, mute or output change"
+                          : "Put every app Patchbay changes back to normal")
+            }
+        }
+        .confirmationDialog(resetTitle, isPresented: $confirmingReset) {
+            Button("Reset All", role: .destructive) { appAudio.resetAllRules() }
+        } message: {
+            Text("Their volume, mute and output go back to normal, including apps that aren't running, and Patchbay stops tapping them.")
+        }
+    }
+
+    private var resetTitle: String {
+        let count = appAudio.rules.count
+        return count == 1 ? "Reset the app Patchbay changes?" : "Reset all \(count) apps Patchbay changes?"
     }
 }
 
@@ -92,7 +111,7 @@ private struct AppGroupRow: View {
                     if offersControls, let key = group.ruleKey { RecordButton(key: key, name: group.name) }
                 }
                 if offersControls {
-                    AppAudioControls(state: appAudio.rowState(for: group, snapshot: store.snapshot))
+                    AppAudioControls(state: appAudio.rowState(for: group, snapshot: store.snapshot), name: group.name)
                         .padding(.leading, 32)
                 }
             }
@@ -115,18 +134,22 @@ private struct AppAudioControls: View {
     @Environment(RoutingStore.self) private var store
     @Environment(AppAudioController.self) private var appAudio
     let state: AppAudioRowState
+    let name: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 8) {
                 if let key = state.key {
-                    MuteButton(key: key)
-                    VolumeSlider(key: key).frame(minWidth: 110, maxWidth: 200)
-                    LevelMeter(key: key).frame(width: 70)
-                    OutputPicker(key: key).frame(maxWidth: 220)
+                    HStack(spacing: 8) {
+                        MuteButton(key: key)
+                        VolumeSlider(key: key).frame(minWidth: 110, maxWidth: 200)
+                        LevelMeter(key: key).frame(width: 70)
+                        OutputPicker(key: key).frame(maxWidth: 220)
+                    }
+                    .disabled(!state.isEnabled)
+                    ResetRuleButton(key: key, name: name)
                 }
             }
-            .disabled(!state.isEnabled)
             if let reason = state.disabledReason ?? state.note {
                 Text(reason)
                     .font(.caption)
@@ -268,6 +291,29 @@ private struct Step: View {
 }
 
 // MARK: Controls shared with the popover
+
+/// Puts the app back to normal, which takes Patchbay out of its path. Shown only while the app
+/// has a rule, keeping its space so the row doesn't shift. Callers leave it outside the other
+/// controls' disabled state: a rule must stay removable when those are off.
+struct ResetRuleButton: View {
+    @Environment(AppAudioController.self) private var appAudio
+    let key: String
+    let name: String
+
+    var body: some View {
+        let hasRule = !appAudio.rule(for: key).isNeutral
+        Button { appAudio.resetRule(for: key) } label: {
+            Image(systemName: "arrow.counterclockwise").frame(width: 16)
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .help("Reset: \(name) plays as usual, without Patchbay")
+        .accessibilityLabel("Reset \(name)")
+        .opacity(hasRule ? 1 : 0)
+        .disabled(!hasRule)
+        .accessibilityHidden(!hasRule)
+    }
+}
 
 /// Toggles the app's mute rule.
 struct MuteButton: View {

@@ -65,7 +65,7 @@ struct MenuBarView: View {
                             }
                         }
                         if showsControls(group) {
-                            CompactAppControls(state: appAudio.rowState(for: group, snapshot: store.snapshot))
+                            CompactAppControls(state: appAudio.rowState(for: group, snapshot: store.snapshot), name: group.name)
                                 .padding(.leading, 24)
                         }
                     }
@@ -147,19 +147,23 @@ private struct DeviceChoice: View {
 /// to keep each app to two lines.
 private struct CompactAppControls: View {
     let state: AppAudioRowState
+    let name: String
 
     var body: some View {
         HStack(spacing: 6) {
-            if let key = state.key {
-                MuteButton(key: key)
-                VolumeSlider(key: key).controlSize(.mini)
-                LevelMeter(key: key).frame(width: 44)
+            HStack(spacing: 6) {
+                if let key = state.key {
+                    MuteButton(key: key)
+                    VolumeSlider(key: key).controlSize(.mini)
+                    LevelMeter(key: key).frame(width: 44)
+                }
+                if state.noteIsError {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.caption)
+                }
             }
-            if state.noteIsError {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.caption)
-            }
+            .disabled(!state.isEnabled)
+            .help(state.disabledReason ?? state.note ?? "")
+            if let key = state.key { ResetRuleButton(key: key, name: name) }
         }
-        .disabled(!state.isEnabled)
-        .help(state.disabledReason ?? state.note ?? "")
     }
 }
