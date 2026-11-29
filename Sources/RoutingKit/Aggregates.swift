@@ -14,11 +14,10 @@ public enum AggregateMode: String, Sendable, Hashable, CaseIterable {
     case combine
 
     /// The HAL's `kAudioAggregateDeviceIsStackedKey` ("stacked"). This is the one place the
-    /// mapping lives, and it is unverified. Patchbay takes stacked to mean mirror, but the header
-    /// (AudioHardware.h) says a value of 0 means "the output streams are all fed the same data",
-    /// which reads the other way. A Mac with one output can't tell the two apart (one sub-device
-    /// has the same channels either way), so the supervised two-output check settles it: combine
-    /// sums the sub-devices' channels, mirror doesn't.
+    /// mapping lives. The header (AudioHardware.h) says a value of 0 means "the output streams are
+    /// all fed the same data", but the hardware says otherwise: with the built-in speakers and
+    /// AirPods (2 channels each), stacked = 0 made a 4-channel device and stacked = 1 a 2-channel
+    /// one (`patchbay-dump --aggregate-selftest --second-output <uid>`). So stacked is mirror.
     public init(isStacked: Bool) { self = isStacked ? .mirror : .combine }
     public var isStacked: Bool { self == .mirror }
 

@@ -64,8 +64,11 @@ Processes:
   Chrome.app.bundle/…`) while its helpers run from /Applications; apps are grouped by bundle ID.
 
 Aggregates:
-- The header says `stacked` = 0 means "the output streams are all fed the same data", the
-  opposite of the usual reading. Unsettled until tried with two output devices.
+- The header says `stacked` = 0 means "the output streams are all fed the same data". It has it
+  backwards: with the speakers and AirPods (2 channels each), `stacked` = 0 made a 4-channel
+  device and `stacked` = 1 a 2-channel one, so Patchbay's Combine (0) and Mirror (1) are right.
+  Changing it on a live aggregate reshaped the device within about 20 ms under the same object
+  ID. No rate changed: the AirPods stayed at 48 kHz in an aggregate running at 88.2 kHz.
 - The composition dictionary is settable. Setting the sub-device list, even to the same list,
   resets every sub-device's drift correction; Patchbay re-applies it.
 - `ClockDevice` accepts an ordinary device's UID, and setting it doesn't turn on drift
@@ -148,11 +151,22 @@ Rebuilding taps, tested with ToneTest (below) at -80 dBFS, so nothing audible ch
   that still named one that had just quit failed with `'!obj'`. The previous tap stayed, and the
   next snapshot's rebuild, 40 ms later, worked.
 
+Rerouting, tested with ToneTest at -100 dBFS between the speakers (88.2 kHz) and AirPods Pro:
+- Speakers to AirPods: the listening tap heard the tone and was rebuilt as a muting one 0.46 s
+  after it started. It then ran about 97 IO cycles a second (48 kHz, 512 frames) with drift
+  compensation on, and the output peak matched the input.
+- AirPods to speakers: the tap stays at 48 kHz and the aggregate runs at the speakers' 88.2 kHz,
+  about 173 cycles a second, with the same levels in and out.
+- The AirPods stayed at 48 kHz both ways: their microphone, a separate 24 kHz device, never
+  opened, so they didn't drop to call quality.
+- Quitting stopped the tap with each call undone in order, and the app was back on its own
+  device. Neither run was checked by ear, since the tone can't be heard.
+
 ## Testing taps without sound
 
 `scripts/make_tone_app.sh` builds `build/ToneTest.app` (bundle ID `local.patchbay.tonetest`),
 which plays a tone far below hearing whose every sample is non-zero (`-amplitude 0` sends exact
-zeros instead). Point the test hooks at it:
+zeros instead), to the default output or to `-outputUID <uid>`. Point the test hooks at it:
 `-tapTestBundleID <id> -tapTestGain 0.25 [-tapTestOutputUID <uid>] [-tapTestFailRebuild YES]
 [-tapTestMuteFirst <seconds>]`
 and `-recordTestBundleID <id> -recordTestSeconds 15 -recordTestFormat wav|m4a`; read the results
@@ -160,9 +174,10 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
 
 ## Not verified yet
 
-- Rerouting an app to another device.
-- A public aggregate across two output devices: which mode `stacked` really is, and whether a
-  mode change reaches the audio.
+- Hearing a rerouted app on the other device. The log shows audio flowing both ways between the
+  speakers and AirPods, but the test tone is inaudible.
+- Audio through a two-output aggregate while its mode changes: the device reshapes, but what an
+  app playing through it does then wasn't tried.
 - Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay
   doesn't check again, so a muting tap that then delivered zeros would silence its app until
   Patchbay quits. TCC's private preflight call (`CapturePreflight`) can't close this: a process
