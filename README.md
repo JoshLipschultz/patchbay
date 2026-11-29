@@ -136,8 +136,10 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
 - Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay
   doesn't check again, so a muting tap that then delivered zeros would silence its app until
   Patchbay quits. TCC's private preflight call (`CapturePreflight`) is logged beside the
-  inference to learn whether it would notice. So far it answered 2 for a build TCC had no
-  record of, which fits 2 meaning "not determined"; granted and denied are unconfirmed.
+  inference to learn whether it would notice. So far it answered 2 for a build whose signature
+  didn't match TCC's record for the bundle ID (made for an earlier ad hoc build, Allowed); tccd
+  logged "Auth Right: Unknown". So 2 is "not determined" for this signature; granted and denied
+  are unconfirmed. It runs in every launch, not only in test mode.
 - Profiles switching at runtime, restoring defaults on quit, Open at login, and the property
   inspector on a device held exclusively. Checked: rules a profile left behind at quit go back
   to neutral at the next launch unless changed since, and either way stop being tracked (by
