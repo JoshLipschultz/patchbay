@@ -389,7 +389,8 @@ final class AppAudioController {
         }
         advanceReplacements(now: now)
         if testKey != nil, now.timeIntervalSince(lastSecondLog) >= 1 { logSecond(now: now) }
-        if now.timeIntervalSince(lastPreflightCheck) >= 2 { checkPreflight("taps running") }
+        // Polled only in supervised tests: it calls TCC SPI, and the point is to watch it change mid-run.
+        if testKey != nil, now.timeIntervalSince(lastPreflightCheck) >= 2 { checkPreflight("taps running") }
     }
 
     /// Logs TCC's answer when it changes, beside what the taps have shown. Changes nothing.

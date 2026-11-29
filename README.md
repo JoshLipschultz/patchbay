@@ -139,7 +139,8 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
   inference to learn whether it would notice. So far it answered 2 for a build whose signature
   didn't match TCC's record for the bundle ID (made for an earlier ad hoc build, Allowed); tccd
   logged "Auth Right: Unknown". So 2 is "not determined" for this signature; granted and denied
-  are unconfirmed. It runs in every launch, not only in test mode.
+  are unconfirmed. It's read at launch and on activation, and every 2 s while taps run only in
+  test mode.
 - Profiles switching at runtime, restoring defaults on quit, Open at login, and the property
   inspector on a device held exclusively. Checked: rules a profile left behind at quit go back
   to neutral at the next launch unless changed since, and either way stop being tracked (by

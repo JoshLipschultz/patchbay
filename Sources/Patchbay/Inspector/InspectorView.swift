@@ -14,8 +14,10 @@ struct InspectorView: View {
         HSplitView {
             InspectorTree(model: model)
                 .frame(minWidth: 220, idealWidth: 270, maxWidth: 420)
+            // The two minimums leave the sidebar its usual width at the window's minimum (820);
+            // more and the split view narrows the sidebar, and keeps it narrow for every view.
             InspectorDetail(model: model)
-                .frame(minWidth: 460, maxWidth: .infinity)
+                .frame(minWidth: 400, maxWidth: .infinity)
         }
         .navigationTitle("Property inspector")
         // Follow devices and processes coming and going.
@@ -174,16 +176,9 @@ private struct InspectorDetail: View {
                     .foregroundStyle(row.exists ? .primary : .tertiary)
                     .help(row.spec.name)
             }
-            .width(min: 140, ideal: 210)
-            TableColumn("Code") { row in
-                Text("'\(row.spec.code)'").font(.system(.body, design: .monospaced))
-                    .foregroundStyle(row.exists ? .primary : .tertiary)
-            }
-            .width(58)
-            TableColumn("Scope") { row in Text(row.scope.label).foregroundStyle(.secondary) }
-                .width(78)
-            TableColumn("Element") { row in Text("\(row.element)").monospacedDigit().foregroundStyle(.secondary) }
-                .width(54)
+            .width(min: 120, ideal: 170)
+            // Value right after the name: the table is wider than the pane at most window sizes and
+            // scrolls sideways, so what matters most comes first.
             TableColumn("Value") { row in
                 HStack(spacing: 4) {
                     if model.changed.contains(row.id) {
@@ -193,7 +188,16 @@ private struct InspectorDetail: View {
                     Text(row.value).lineLimit(1).foregroundStyle(row.exists ? .primary : .tertiary)
                 }
             }
-            .width(min: 160, ideal: 320)
+            .width(min: 140, ideal: 240)
+            TableColumn("Code") { row in
+                Text("'\(row.spec.code)'").font(.system(.body, design: .monospaced))
+                    .foregroundStyle(row.exists ? .primary : .tertiary)
+            }
+            .width(58)
+            TableColumn("Scope") { row in Text(row.scope.label).foregroundStyle(.secondary) }
+                .width(78)
+            TableColumn("Element") { row in Text("\(row.element)").monospacedDigit().foregroundStyle(.secondary) }
+                .width(54)
             TableColumn("Settable") { row in
                 Text(settableText(row)).foregroundStyle(.secondary)
                     .help(row.notes.first { $0.contains("'!hog'") } ?? "")

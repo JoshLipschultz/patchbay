@@ -48,12 +48,14 @@ struct HistoryView: View {
                         if Calendar.current.isDateInToday(e.time) {
                             Text(e.time, format: .dateTime.hour().minute().second())
                         } else {
-                            Text(e.time, format: .dateTime.month(.abbreviated).day().hour().minute().second())
+                            // Minutes are enough in the list for other days; the detail below has
+                            // the seconds.
+                            Text(e.time, format: .dateTime.month(.abbreviated).day().hour().minute())
                         }
                     }
                     .monospacedDigit()
                 }
-                .width(min: 70, ideal: showsDates ? 140 : 80, max: showsDates ? 170 : 90)
+                .width(min: 70, ideal: showsDates ? 110 : 80, max: showsDates ? 140 : 90)
                 TableColumn("Event") { e in
                     if e.id == currentRunStart {
                         HStack(spacing: 6) {
@@ -70,7 +72,7 @@ struct HistoryView: View {
                 }
                 // The ideals add up to what fits beside the sidebar at the window's minimum width
                 // (820): the table doesn't shrink columns to fit, it scrolls sideways instead.
-                .width(min: 180, ideal: showsDates ? 200 : 250)
+                .width(min: 180, ideal: showsDates ? 220 : 250)
                 TableColumn("Cause") { e in
                     Text(e.cause ?? "Unknown").foregroundStyle(e.cause == nil ? .secondary : .primary)
                 }
@@ -84,6 +86,8 @@ struct HistoryView: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 4) {
                     Text(event.summary).fontWeight(.medium)
+                    Text(event.time, format: .dateTime.weekday(.wide).month(.wide).day().hour().minute().second())
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
                     Text(event.reason).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
