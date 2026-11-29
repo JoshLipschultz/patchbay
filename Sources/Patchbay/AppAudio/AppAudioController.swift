@@ -71,8 +71,13 @@ final class AppAudioController {
     /// Set by `-tapTestBundleID`: the test rule is applied without being saved, and levels are
     /// logged once a second.
     @ObservationIgnored private let testKey: String?
+    /// `-tapTestFailRebuild YES`, with a test key: every replacement session fails.
+    @ObservationIgnored private var failRebuildsForTesting = false
     @ObservationIgnored private var secondPeaks: [String: (input: Float, output: Float)] = [:]
     @ObservationIgnored private var lastSecondLog = Date()
+    /// TCC's own answer, logged only for comparison with the inference (see CapturePreflight).
+    @ObservationIgnored private var lastPreflight: String?
+    @ObservationIgnored private var lastPreflightCheck = Date.distantPast
     @ObservationIgnored private var lastSecondCycles: [String: UInt64] = [:]
 
     private struct Running {
@@ -111,6 +116,7 @@ final class AppAudioController {
             let uid = args.string(forKey: "tapTestOutputUID").flatMap { $0.isEmpty ? nil : $0 }
             let rule = AppRule(volume: max(0, min(1, gain)), outputDeviceUID: uid)
             rules[testKey] = rule.isNeutral ? nil : rule
+            failRebuildsForTesting = args.bool(forKey: "tapTestFailRebuild")
             log.notice("test mode: \(testKey, privacy: .public) gain \(rule.volume, privacy: .public) output \(uid ?? "follow the app", privacy: .public)\(rule.isNeutral ? " (neutral: no tap)" : "", privacy: .public); rules are not saved this run")
         }
 
@@ -124,6 +130,7 @@ final class AppAudioController {
         // it looks like silence.
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
+                self?.checkPreflight("app became active")
                 guard let self, self.permission == .denied else { return }
                 let firstTime = !self.defaults.bool(forKey: Self.heardKey) && !self.retriedOnActivation
                 guard self.openedSettings || firstTime else { return }
@@ -132,6 +139,7 @@ final class AppAudioController {
                 self.retry()
             }
         })
+        checkPreflight("launch")
         replan()
     }
 
@@ -254,9 +262,10 @@ final class AppAudioController {
 
     @discardableResult
     private func start(_ key: String, _ tap: TapPlan, hold: Bool) -> TapSession {
-        let spec = TapSessionSpec(key: key, name: tap.name, processObjectIDs: tap.processObjectIDs,
+        var spec = TapSessionSpec(key: key, name: tap.name, processObjectIDs: tap.processObjectIDs,
                                   destinationID: tap.destination.raw, destinationUID: tap.destinationUID,
                                   followsClock: tap.followsClock, mutesApp: tap.mutesApp)
+        spec.failsForTesting = hold && failRebuildsForTesting
         let token = UUID()
         let session = TapSession(spec: spec, gain: tap.playedGain, hold: hold, aggregateUIDPrefix: TapPlanner.aggregateUIDPrefix) {
             [weak self] state in
@@ -380,6 +389,23 @@ final class AppAudioController {
         }
         advanceReplacements(now: now)
         if testKey != nil, now.timeIntervalSince(lastSecondLog) >= 1 { logSecond(now: now) }
+        if now.timeIntervalSince(lastPreflightCheck) >= 2 { checkPreflight("taps running") }
+    }
+
+    /// Logs TCC's answer when it changes, beside what the taps have shown. Changes nothing.
+    private func checkPreflight(_ reason: String) {
+        lastPreflightCheck = Date()
+        Task.detached(priority: .utility) { [weak self] in
+            let (answer, raw) = CapturePreflight.read()
+            await self?.notePreflight(answer, raw: raw, reason: reason)
+        }
+    }
+
+    private func notePreflight(_ answer: CapturePreflight.Answer, raw: Int?, reason: String) {
+        let text = "\(answer.rawValue) (\(raw.map(String.init) ?? "no call"))"
+        guard text != lastPreflight else { return }
+        lastPreflight = text
+        log.notice("TCC preflight for System Audio Recording, \(reason, privacy: .public): \(text, privacy: .public); taps have shown \(self.permission.rawValue, privacy: .public)")
     }
 
     /// No status code says a tap is denied: every call returns noErr and the tap delivers zeros
@@ -439,7 +465,7 @@ final class AppAudioController {
             let tapRate = formats[key].map { "\($0.sampleRate)" } ?? "?"
             let deviceRate = store.snapshot.device(running.plan.destination).map { "\($0.nominalRate)" } ?? "?"
             let gain = running.session.meters.gain
-            log.notice("\(running.plan.name, privacy: .public): peak in \(peaks.input, format: .fixed(precision: 4), privacy: .public) out \(peaks.output, format: .fixed(precision: 4), privacy: .public) gain \(gain, format: .fixed(precision: 3), privacy: .public), \(delta, privacy: .public) cycles/s (\(cycles, privacy: .public) total), tap \(tapRate, privacy: .public) Hz, \(running.plan.destinationName, privacy: .public) \(deviceRate, privacy: .public) Hz, permission \(self.permission.rawValue, privacy: .public)")
+            log.notice("\(running.plan.name, privacy: .public): peak in \(peaks.input, format: .fixed(precision: 6), privacy: .public) out \(peaks.output, format: .fixed(precision: 6), privacy: .public) gain \(gain, format: .fixed(precision: 3), privacy: .public), \(delta, privacy: .public) cycles/s (\(cycles, privacy: .public) total), tap \(tapRate, privacy: .public) Hz, \(running.plan.destinationName, privacy: .public) \(deviceRate, privacy: .public) Hz, permission \(self.permission.rawValue, privacy: .public)")
         }
         secondPeaks.removeAll()
     }

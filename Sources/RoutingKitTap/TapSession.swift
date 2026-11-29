@@ -17,6 +17,9 @@ public struct TapSessionSpec: Sendable, Hashable {
     /// Mute the app at its own device while tapped, so Patchbay's copy is the one heard. Off for a
     /// tap that only listens: it leaves the app alone and should play at gain 0.
     public var mutesApp: Bool
+    /// Supervised tests only (`-tapTestFailRebuild`): fail before creating anything, so the
+    /// path that keeps the session being replaced can run on demand.
+    public var failsForTesting = false
 
     public init(key: String, name: String, processObjectIDs: [AudioObjectID], destinationID: AudioObjectID,
                 destinationUID: String, followsClock: Bool, mutesApp: Bool) {
@@ -87,6 +90,11 @@ public final class TapSession: @unchecked Sendable {
 
     private func setUp() {
         onState(.starting)
+        if spec.failsForTesting {
+            log.notice("\(self.spec.name, privacy: .public): failing on purpose for the test")
+            onState(.failed(step: "test failure", status: kAudioHardwareUnspecifiedError))
+            return
+        }
         let chain = TapChain(config: .init(
             name: spec.name, processObjectIDs: spec.processObjectIDs, muteBehavior: spec.mutesApp ? .mutedWhenTapped : .unmuted,
             clockDeviceID: spec.destinationID, clockDeviceUID: spec.destinationUID, followsClock: spec.followsClock,

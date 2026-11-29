@@ -16,6 +16,7 @@ swift run patchbay-dump                      # print the live state
 swift run patchbay-dump --watch 30 --processes
 swift run patchbay-dump --aggregate-selftest # private aggregate, edited and removed
 scripts/make_app.sh                          # build/Patchbay.app, signed ad hoc
+scripts/make_tone_app.sh                     # build/ToneTest.app, an inaudible test tone
 open build/Patchbay.app --args -initialView apps
 ```
 
@@ -100,14 +101,37 @@ Taps and recording (tested with Music and Chrome on the built-in speakers):
   and its teardown, queued behind that call, didn't finish within its 1 s wait. The prompt stayed
   on screen after Patchbay had gone, and its answer still reached tccd 4 s later.
 
+Rebuilding taps, tested with ToneTest (below) at -80 dBFS, so nothing audible changed:
+- A second instance of the app joining and then leaving each rebuilt the tap for the new process
+  list. The old tap ran until the new one was ready (0.15-0.18 s), and the input peak rose to the
+  sum of both tones and fell back.
+- An app sending exact zeros made Patchbay conclude the permission was off at 6.2 s, the case an
+  idle app holding its output open would hit. Coming back to Patchbay ran "Try again", which
+  rebuilt the listening tap and, still hearing zeros, concluded the same 6 s later. When an
+  audible second instance joined, the rebuilt tap heard it within 0.06 s, so the permission
+  flipped to on and the tap was rebuilt again as a muting one while the first rebuild was still
+  handing over. Four sessions started and four stopped.
+
+## Testing taps without sound
+
+`scripts/make_tone_app.sh` builds `build/ToneTest.app` (bundle ID `local.patchbay.tonetest`),
+which plays a tone far below hearing whose every sample is non-zero (`-amplitude 0` sends exact
+zeros instead). Point the test hooks at it:
+`-tapTestBundleID <id> -tapTestGain 0.25 [-tapTestOutputUID <uid>] [-tapTestFailRebuild YES]`
+and `-recordTestBundleID <id> -recordTestSeconds 15 -recordTestFormat wav|m4a`; read the results
+with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchbay.prototype"'`.
+
 ## Not verified yet
 
-- Rerouting an app to another device, and rebuilding a tap when an app's processes change. Test
-  hooks:
-  `-tapTestBundleID <id> -tapTestGain 0.25 [-tapTestOutputUID <uid>]` and
-  `-recordTestBundleID <id> -recordTestSeconds 15 -recordTestFormat wav|m4a`; read the results
-  with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchbay.prototype"'`.
+- Rerouting an app to another device.
 - A public aggregate across two output devices: which mode `stacked` really is, whether a mode
   change reaches the audio, and whether aggregates made through the API outlive Patchbay.
+- A rebuild that fails: the tap it was replacing should keep running, and the failed plan
+  shouldn't be retried on every snapshot. `-tapTestFailRebuild YES` makes every replacement fail.
+- Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay
+  doesn't check again, so a muting tap that then delivered zeros would silence its app until
+  Patchbay quits. TCC's private preflight call (`CapturePreflight`) is logged beside the
+  inference to learn whether it would notice.
 - Profiles switching at runtime, restoring defaults on quit, Open at login, and the property
-  inspector on a device held exclusively.
+  inspector on a device held exclusively. Checked: rules a profile left behind at quit go back
+  to neutral at the next launch unless changed since (by seeding `profiles.json`).
