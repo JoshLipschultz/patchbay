@@ -748,6 +748,23 @@ extension ProfilePlanner {
         case .input: d.hasInput && d.canBeDefaultInput
         }
     }
+
+    /// App rules a profile set and hadn't set back when Patchbay quit, settled once at the next
+    /// launch. Each one the active profile doesn't set goes back to neutral if it's still what the
+    /// profile set; one changed since is the person's now, so it stays. Either way it's no longer
+    /// tracked, so setting it to the same value by hand later doesn't make a launch reset it.
+    ///
+    /// - Returns: the keys to set to neutral, and what is still tracked.
+    public static func settleLeftovers(applied: [String: AppRule], active: Profile,
+                                       currentRule: (String) -> AppRule) -> (reset: [String], applied: [String: AppRule]) {
+        var reset: [String] = []
+        var stillApplied = applied
+        for (key, rule) in applied where active.appRules[key] == nil {
+            if currentRule(key) == rule { reset.append(key) }
+            stillApplied[key] = nil
+        }
+        return (reset.sorted(), stillApplied)
+    }
 }
 
 fileprivate extension String {

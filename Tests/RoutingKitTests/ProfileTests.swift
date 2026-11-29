@@ -622,3 +622,37 @@ final class ProfileLoopTests: XCTestCase {
                        [.setDefault(.output, Fixture.dac), .setDefault(.systemOutput, Fixture.dac)])
     }
 }
+
+/// Rules a profile left behind when Patchbay quit, settled at the next launch.
+final class ProfileLeftoverTests: XCTestCase {
+    private let half = AppRule(volume: 0.5), quarter = AppRule(volume: 0.25), muted = AppRule(muted: true)
+
+    func testAnUnchangedLeftoverGoesBackToNeutralAndIsForgotten() {
+        let settled = ProfilePlanner.settleLeftovers(applied: ["music": half], active: .makeDefault(),
+                                                     currentRule: { _ in self.half })
+        XCTAssertEqual(settled.reset, ["music"])
+        XCTAssertEqual(settled.applied, [:])
+    }
+
+    func testALeftoverChangedSinceStaysAndIsForgotten() {
+        let settled = ProfilePlanner.settleLeftovers(applied: ["music": half], active: .makeDefault(),
+                                                     currentRule: { _ in self.quarter })
+        XCTAssertEqual(settled.reset, [])
+        XCTAssertEqual(settled.applied, [:], "a rule the person changed is no longer the profile's to undo")
+    }
+
+    func testARuleTheActiveProfileSetsIsLeftAlone() {
+        let active = Profile(name: "Desk", appRules: ["music": half])
+        let settled = ProfilePlanner.settleLeftovers(applied: ["music": half, "zoom": muted], active: active,
+                                                     currentRule: { $0 == "zoom" ? self.muted : self.half })
+        XCTAssertEqual(settled.reset, ["zoom"])
+        XCTAssertEqual(settled.applied, ["music": half])
+    }
+
+    func testARuleAlreadyBackToNeutralIsJustForgotten() {
+        let settled = ProfilePlanner.settleLeftovers(applied: ["music": half], active: .makeDefault(),
+                                                     currentRule: { _ in .neutral })
+        XCTAssertEqual(settled.reset, [])
+        XCTAssertEqual(settled.applied, [:])
+    }
+}

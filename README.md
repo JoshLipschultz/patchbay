@@ -20,7 +20,8 @@ scripts/make_tone_app.sh                     # build/ToneTest.app, an inaudible 
 open build/Patchbay.app --args -initialView apps
 ```
 
-`-initialView` takes `apps`, `profiles`, `history`, `input`, `newAggregate` or `inspector`;
+`-initialView` takes `apps`, `profiles`, `history`, `recordings`, `input`, `newAggregate` or
+`inspector`;
 `-developerMode YES` shows the property inspector for that run.
 
 ## Layout

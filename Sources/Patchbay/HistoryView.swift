@@ -68,15 +68,17 @@ struct HistoryView: View {
                         Text(e.summary)
                     }
                 }
-                .width(min: 240, ideal: 340)
+                // The ideals add up to what fits beside the sidebar at the window's minimum width
+                // (820): the table doesn't shrink columns to fit, it scrolls sideways instead.
+                .width(min: 180, ideal: showsDates ? 200 : 250)
                 TableColumn("Cause") { e in
                     Text(e.cause ?? "Unknown").foregroundStyle(e.cause == nil ? .secondary : .primary)
                 }
-                .width(min: 80, ideal: 120)
+                .width(min: 70, ideal: 100)
                 TableColumn("Confidence") { e in
                     Pill(text: e.confidence.label, tint: e.confidence.tint)
                 }
-                .width(min: 80, ideal: 90, max: 100)
+                .width(min: 76, ideal: 84, max: 100)
             }
             if let event = rows.first(where: { $0.id == selection }) {
                 Divider()

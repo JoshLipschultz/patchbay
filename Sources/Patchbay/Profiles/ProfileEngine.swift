@@ -202,12 +202,10 @@ final class ProfileEngine {
         guard let profile = library.profile(decision.activeID) else { return }
         if !leftoversChecked {
             leftoversChecked = true
-            // A rule changed since is the person's now: left as it is, and no longer tracked, so
-            // setting it to the same value by hand later doesn't make a launch reset it.
-            for (key, rule) in appliedRules where profile.appRules[key] == nil {
-                if appAudio.rule(for: key) == rule { appAudio.setRule(.neutral, for: key) }
-                appliedRules[key] = nil
-            }
+            let settled = ProfilePlanner.settleLeftovers(applied: appliedRules, active: profile,
+                                                         currentRule: { appAudio.rule(for: $0) })
+            for key in settled.reset { appAudio.setRule(.neutral, for: key) }
+            appliedRules = settled.applied
             saveAppliedRules()
         }
 
