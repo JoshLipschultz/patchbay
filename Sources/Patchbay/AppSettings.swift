@@ -28,6 +28,13 @@ final class AppSettings {
         inspectSourceFiles = defaults.bool(forKey: "inspectSourceFiles")
     }
 
+    /// A supervised test run (`-tapTestBundleID` or `-recordTestBundleID`). It leaves what's saved
+    /// alone: the test app's events don't go into history, and a run that starts without the saved
+    /// rules doesn't conclude that the rules a profile applied are gone.
+    static let isTestRun = ["tapTestBundleID", "recordTestBundleID"].contains {
+        UserDefaults.standard.string(forKey: $0)?.isEmpty == false
+    }
+
     /// Where saved history, profiles and other files live.
     static var supportDirectory: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

@@ -70,7 +70,7 @@ Aggregates:
 - The header says `stacked` = 0 means "the output streams are all fed the same data". It has it
   backwards: with the speakers and AirPods (2 channels each), `stacked` = 0 made a 4-channel
   device and `stacked` = 1 a 2-channel one, so Patchbay's Combine (0) and Mirror (1) are right.
-  Changing it on a live aggregate reshaped the device within about 20 ms under the same object
+  (That's by channel count; nothing was played.) Changing it on a live aggregate reshaped the device within about 20 ms under the same object
   ID. No rate changed: the AirPods stayed at 48 kHz in an aggregate running at 88.2 kHz.
 - The composition dictionary is settable. Setting the sub-device list, even to the same list,
   resets every sub-device's drift correction; Patchbay re-applies it.
@@ -160,14 +160,15 @@ Rerouting, tested with ToneTest at -100 dBFS between the speakers (88.2 kHz) and
   compensation on, and the output peak matched the input.
 - AirPods to speakers: the tap stays at 48 kHz and the aggregate runs at the speakers' 88.2 kHz,
   about 173 cycles a second, with the same levels in and out.
-- The AirPods stayed at 48 kHz both ways: their microphone, a separate 24 kHz device, never
-  opened, so they didn't drop to call quality.
+- The AirPods stayed at 48 kHz both ways, and their microphone, a separate 24 kHz device, wasn't
+  running when checked partway through each run.
 - Quitting stopped the tap with each call undone in order, and the app was back on its own
   device.
 - By ear: ToneTest at -26 dBFS playing to the AirPods and rerouted to the MacBook speakers was
-  heard from the speakers. In an earlier run with the speakers muted, nothing was heard at all,
-  so the tap kept the AirPods silent. (`-tapTestMuteFirst` and ToneTest's `-quietFor` let the
-  muting tap settle before the tone gets loud, so nothing leaks into the original device.)
+  heard from the speakers. That the AirPods went silent wasn't confirmed: the answer named only
+  the speakers. Hearing nothing in an earlier run with the speakers muted doesn't show it either,
+  since the half second before the tap muted went unheard too. (`-tapTestMuteFirst` and
+  ToneTest's `-quietFor` let the muting tap settle before the tone gets loud.)
 
 ## Testing taps without sound
 
@@ -177,13 +178,15 @@ zeros instead), to the default output or to `-outputUID <uid>`; `-quietFor <seco
 near silence before fading up, for audible checks. Point the test hooks at it:
 `-tapTestBundleID <id> -tapTestGain 0.25 [-tapTestOutputUID <uid>] [-tapTestFailRebuild YES]
 [-tapTestMuteFirst <seconds>]`
-and `-recordTestBundleID <id> -recordTestSeconds 15 -recordTestFormat wav|m4a`; read the results
+and `-recordTestBundleID <id> -recordTestSeconds 15 -recordTestFormat wav|m4a`. A test run writes
+nothing to saved history or profiles, and a tap test doesn't apply or save app rules. Read the results
 with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchbay.prototype"'`.
 
 ## Not verified yet
 
-- Audio through a two-output aggregate while its mode changes: the device reshapes, but what an
-  app playing through it does then wasn't tried.
+- That an app's own device goes silent, by ear, while it's rerouted.
+- Audio through a two-output aggregate: the channel counts settle which mode is which, but not
+  what each device plays, or what an app does when the mode changes while it plays.
 - Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay
   doesn't check again, so a muting tap that then delivered zeros would silence its app until
   Patchbay quits. TCC's private preflight call (`CapturePreflight`) can't close this: a process

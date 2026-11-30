@@ -258,6 +258,7 @@ final class ProfileEngine {
     }
 
     private func saveAppliedRules() {
+        guard !AppSettings.isTestRun else { return }
         if let data = try? JSONEncoder().encode(appliedRules) {
             UserDefaults.standard.set(data, forKey: Self.appliedRulesKey)
         }
@@ -306,6 +307,7 @@ final class ProfileEngine {
     private func saveNow() {
         saveTask?.cancel()
         saveTask = nil
+        guard !AppSettings.isTestRun else { return }
         do {
             try library.encoded().write(to: fileURL, options: .atomic)
         } catch {

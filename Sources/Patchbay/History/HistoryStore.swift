@@ -15,6 +15,7 @@ final class HistoryStore {
     init(store: RoutingStore, settings: AppSettings) {
         self.settings = settings
         file = HistoryFile(url: AppSettings.supportDirectory.appendingPathComponent("history.jsonl"))
+        guard !AppSettings.isTestRun else { return }
         // Queued before any append, so the launch prune never races this run's events.
         file.load(keepingDays: settings.historyRetentionDays, now: Date()) { [weak store] past in
             Task { @MainActor in store?.restoreHistory(past) }
