@@ -163,13 +163,18 @@ Rerouting, tested with ToneTest at -100 dBFS between the speakers (88.2 kHz) and
 - The AirPods stayed at 48 kHz both ways: their microphone, a separate 24 kHz device, never
   opened, so they didn't drop to call quality.
 - Quitting stopped the tap with each call undone in order, and the app was back on its own
-  device. Neither run was checked by ear, since the tone can't be heard.
+  device.
+- By ear: ToneTest at -26 dBFS playing to the AirPods and rerouted to the MacBook speakers was
+  heard from the speakers. In an earlier run with the speakers muted, nothing was heard at all,
+  so the tap kept the AirPods silent. (`-tapTestMuteFirst` and ToneTest's `-quietFor` let the
+  muting tap settle before the tone gets loud, so nothing leaks into the original device.)
 
 ## Testing taps without sound
 
 `scripts/make_tone_app.sh` builds `build/ToneTest.app` (bundle ID `local.patchbay.tonetest`),
 which plays a tone far below hearing whose every sample is non-zero (`-amplitude 0` sends exact
-zeros instead), to the default output or to `-outputUID <uid>`. Point the test hooks at it:
+zeros instead), to the default output or to `-outputUID <uid>`; `-quietFor <seconds>` holds it
+near silence before fading up, for audible checks. Point the test hooks at it:
 `-tapTestBundleID <id> -tapTestGain 0.25 [-tapTestOutputUID <uid>] [-tapTestFailRebuild YES]
 [-tapTestMuteFirst <seconds>]`
 and `-recordTestBundleID <id> -recordTestSeconds 15 -recordTestFormat wav|m4a`; read the results
@@ -177,8 +182,6 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
 
 ## Not verified yet
 
-- Hearing a rerouted app on the other device. The log shows audio flowing both ways between the
-  speakers and AirPods, but the test tone is inaudible.
 - Audio through a two-output aggregate while its mode changes: the device reshapes, but what an
   app playing through it does then wasn't tried.
 - Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay
