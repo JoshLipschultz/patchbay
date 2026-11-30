@@ -188,3 +188,7 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
   went on answering 2 after, while a process started later answered 0. It's logged once at
   launch, where it is right, and could replace the inference there; 1 (denied) is unconfirmed.
 - Opening at login itself, and the property inspector on a device held exclusively.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
