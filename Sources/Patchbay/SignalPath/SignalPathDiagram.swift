@@ -98,9 +98,11 @@ struct SignalPathDiagram: View {
         path.branches.forEach { chain($0.stages) }
 
         if path.direction == .output, let mixer = path.trunk.first.flatMap({ frames[$0.id] }) {
-            let ends = path.branches.compactMap { $0.stages.last.flatMap { frames[$0.id] } }
-            let mergeY = ends.map(\.maxY).max() ?? mixer.minY
-            for end in ends {
+            // A branch that stops at Patchbay still counts for the common line, so no curve
+            // crosses it, but gets no line of its own.
+            let ends = path.branches.compactMap { b in b.stages.last.flatMap { frames[$0.id] }.map { (b.joinsTrunk, $0) } }
+            let mergeY = ends.map(\.1.maxY).max() ?? mixer.minY
+            for (joins, end) in ends where joins {
                 let bend = CGPoint(x: end.midX, y: mergeY)
                 if end.maxY < mergeY - 0.5 { segments.append((leave(end), bend)) }
                 segments.append((bend, arrive(mixer)))

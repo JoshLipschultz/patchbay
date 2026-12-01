@@ -37,10 +37,12 @@ struct DeviceDetailView: View {
     }
 
     /// Every process of every app playing to this device. A helper may be the one with the file
-    /// open, so all of an app's processes are scanned, not only the one running output.
+    /// open, so all of an app's processes are scanned, not only the one running output. Apps
+    /// Patchbay moved here count too.
     private var playingPIDs: Set<Int32> {
         let groups = store.groups.filter { group in
             group.processes.contains { $0.isRunningOutput && $0.outputDevices.contains(deviceID) }
+                || (group.isPlaying && group.ruleKey.flatMap { store.taps[$0] }.map { $0.mutesApp && $0.destination == deviceID } ?? false)
         }
         return Set(groups.flatMap(\.pids)).subtracting([store.snapshot.ownPID])
     }
@@ -58,7 +60,7 @@ struct DeviceDetailView: View {
         // no file is open rather than that inspection is off.
         let sources = settings.inspectSourceFiles ? (signal.sources ?? [:]) : nil
         return SignalPath.output(device: d, snapshot: store.snapshot, sources: sources, rules: rules,
-                                 levels: levels, permission: appAudio.permission)
+                                 taps: store.taps, levels: levels, permission: appAudio.permission)
     }
 
     private func content(_ d: AudioDevice) -> some View {

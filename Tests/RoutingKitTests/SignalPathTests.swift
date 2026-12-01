@@ -32,8 +32,14 @@ final class SignalPathTests: XCTestCase {
     private func outputPath(_ device: AudioDevice, _ processes: [AudioProcess], sources: [Int32: [SourceFormat]]? = nil,
                             rules: [String: AppRule] = [:], levels: [String: Float] = [:],
                             permission: CapturePermission = .granted, extra: [AudioDevice] = []) -> SignalPath {
-        SignalPath.output(device: device, snapshot: snapshot(device, processes, extra: extra), sources: sources,
-                          rules: rules, levels: levels, permission: permission)
+        let s = snapshot(device, processes, extra: extra)
+        return SignalPath.output(device: device, snapshot: s, sources: sources, rules: rules,
+                                 taps: taps(s, rules, permission: permission), levels: levels, permission: permission)
+    }
+
+    /// The taps Patchbay would run for these rules.
+    private func taps(_ s: RoutingSnapshot, _ rules: [String: AppRule], permission: CapturePermission = .granted) -> [String: TapPlan] {
+        TapPlanner.plan(snapshot: s, rules: rules, groups: AppGrouping.groups(in: s), captureConfirmed: permission == .granted).taps
     }
 
     private func file(_ name: String, rate: Double, codec: String = "FLAC", bits: Int? = 24) -> SourceFormat {
@@ -231,6 +237,131 @@ final class SignalPathTests: XCTestCase {
         XCTAssertEqual(patchbay.effect, .bypassed)
     }
 
+    // MARK: Apps Patchbay plays on another device
+
+    private let airPods: AudioDevice = {
+        var d = Fixture.device(Fixture.airPods, "AirPods Pro", .bluetooth, out: 2, in: 1, rate: 48_000)
+        d.outputVolume = 0.5
+        return d
+    }()
+    private let musicToAirPods = ["com.example.music": AppRule(outputDeviceUID: Fixture.device(Fixture.airPods, "AirPods Pro", .bluetooth, out: 2, in: 1).uid)]
+
+    /// The path on the AirPods' page while the speakers are the default.
+    private func airPodsPath(_ processes: [AudioProcess], rules: [String: AppRule], sources: [Int32: [SourceFormat]]? = nil,
+                             permission: CapturePermission = .granted) -> SignalPath {
+        let s = snapshot(speakers(), processes, extra: [airPods])
+        return SignalPath.output(device: airPods, snapshot: s, sources: sources, rules: rules,
+                                 taps: taps(s, rules, permission: permission), permission: permission)
+    }
+
+    func testMovedAppEndsAtPatchbayOnItsOwnDevice() throws {
+        let path = outputPath(speakers(), [player(1, pid: 100, name: "Music"), player(2, pid: 200, name: "Zoom")],
+                              rules: musicToAirPods, extra: [airPods])
+        XCTAssertEqual(path.branches.map(\.appName), ["Music", "Zoom"])
+        XCTAssertEqual(path.branches.map(\.joinsTrunk), [false, true], "Music is heard on the AirPods, not here")
+        XCTAssertEqual(path.branches[0].stages.last?.detail, "Moved to AirPods Pro")
+        let mixer = try trunk(path, .mixer)
+        XCTAssertEqual(mixer.detail, "1 app")
+        XCTAssertTrue(mixer.explanation.contains("Zoom"))
+    }
+
+    func testMixerWhenEveryAppIsMovedAway() throws {
+        var device = speakers()
+        device.isRunningSomewhere = true
+        let mixer = try trunk(outputPath(device, [player(1, pid: 100, name: "Music")], rules: musicToAirPods, extra: [airPods]), .mixer)
+        XCTAssertEqual(mixer.detail, "Nothing playing")
+        XCTAssertTrue(mixer.explanation.contains("another"), mixer.explanation)
+    }
+
+    func testMovedAppShowsOnTheDeviceItIsHeardOn() throws {
+        let path = airPodsPath([player(1, pid: 100, name: "Music")], rules: musicToAirPods,
+                               sources: [100: [file("song.flac", rate: 44_100)]])
+        XCTAssertEqual(path.branches.map(\.appName), ["Music"])
+        let branch = path.branches[0]
+        XCTAssertTrue(branch.joinsTrunk)
+        XCTAssertTrue(try stage(branch, .app).explanation.contains("MacBook Pro Speakers"), "the HAL lists it there")
+        XCTAssertEqual(try stage(branch, .app).detail, "pid 100")
+        XCTAssertEqual(try stage(branch, .resample).effect, .bypassed, "44.1 kHz file, and the speakers it plays to run at 44.1")
+        XCTAssertTrue(try stage(branch, .resample).explanation.contains("MacBook Pro Speakers"))
+        let patchbay = try stage(branch, .patchbay)
+        XCTAssertEqual(patchbay.detail, "Moved from MacBook Pro Speakers")
+        XCTAssertEqual(patchbay.effect, .changesSamples)
+        XCTAssertEqual(try trunk(path, .mixer).detail, "1 app")
+    }
+
+    func testMovedAppsLevelShowsWhereItIsHeard() throws {
+        var rules = musicToAirPods
+        rules["com.example.music"]?.volume = 0.36
+        let path = airPodsPath([player(1, pid: 100, name: "Music")], rules: rules)
+        XCTAssertEqual(try stage(path.branches[0], .patchbay).detail, "Moved from MacBook Pro Speakers at 36%")
+    }
+
+    func testMovedAppJoinsTheMixerWithTheAppsAlreadyThere() throws {
+        let path = airPodsPath([player(1, pid: 100, name: "Music"), player(2, pid: 200, name: "Zoom", to: [Fixture.airPods])],
+                               rules: musicToAirPods)
+        XCTAssertEqual(Set(path.branches.map(\.appName)), ["Music", "Zoom"])
+        XCTAssertEqual(try trunk(path, .mixer).detail, "2 apps")
+    }
+
+    func testAnAppPlayingToBothDevicesHasOneBranchOnEach() throws {
+        let music = player(1, pid: 100, name: "Music", to: [Fixture.speakers, Fixture.airPods])
+        let here = airPodsPath([music], rules: musicToAirPods)
+        XCTAssertEqual(here.branches.count, 1)
+        XCTAssertTrue(here.branches[0].joinsTrunk)
+        let there = outputPath(speakers(), [music], rules: musicToAirPods, extra: [airPods])
+        XCTAssertEqual(there.branches.map(\.joinsTrunk), [false])
+    }
+
+    func testIdleMovedAppIsOnNoPath() {
+        XCTAssertTrue(airPodsPath([player(1, pid: 100, name: "Music", playing: false)], rules: musicToAirPods).branches.isEmpty)
+    }
+
+    func testAMovedAppThatIsMutedIsHeardNowhere() throws {
+        var rules = musicToAirPods
+        rules["com.example.music"]?.muted = true
+        XCTAssertTrue(airPodsPath([player(1, pid: 100, name: "Music")], rules: rules).branches.isEmpty)
+        let path = outputPath(speakers(), [player(1, pid: 100, name: "Music")], rules: rules, extra: [airPods])
+        XCTAssertEqual(try stage(path.branches[0], .patchbay).detail, "Muted")
+        XCTAssertFalse(path.branches[0].joinsTrunk)
+    }
+
+    func testAMutedAppOnItsOwnDeviceStaysInTheMixer() throws {
+        let path = outputPath(speakers(), [player(1, pid: 100, name: "Music")], rules: ["com.example.music": AppRule(muted: true)])
+        XCTAssertTrue(path.branches[0].joinsTrunk)
+        XCTAssertEqual(try trunk(path, .mixer).detail, "1 app")
+    }
+
+    func testRuleForAnAbsentDeviceLeavesTheAppWhereItIs() throws {
+        let path = outputPath(speakers(), [player(1, pid: 100, name: "Music")], rules: musicToAirPods)
+        XCTAssertEqual(try stage(path.branches[0], .patchbay).detail, "Unchanged", "it plays on its own device until the AirPods are back")
+        XCTAssertTrue(path.branches[0].joinsTrunk)
+    }
+
+    func testATapThatOnlyListensMovesNothing() throws {
+        let processes = [player(1, pid: 100, name: "Music")]
+        for permission in [CapturePermission.notDetermined, .denied] {
+            let path = outputPath(speakers(), processes, rules: musicToAirPods, permission: permission, extra: [airPods])
+            XCTAssertTrue(path.branches[0].joinsTrunk)
+            XCTAssertEqual(try stage(path.branches[0], .patchbay).detail, "Not applied")
+            XCTAssertTrue(airPodsPath(processes, rules: musicToAirPods, permission: permission).branches.isEmpty)
+        }
+    }
+
+    func testARuleWithNoTapIsNotApplied() throws {
+        var held = airPods
+        held.hogPID = 999
+        let path = outputPath(speakers(), [player(1, pid: 100, name: "Music")], rules: musicToAirPods, extra: [held])
+        XCTAssertEqual(try stage(path.branches[0], .patchbay).detail, "Not applied", "another app holds the AirPods")
+        XCTAssertTrue(path.branches[0].joinsTrunk)
+    }
+
+    /// Muting works while the permission is off, so the path says so.
+    func testAMuteAppliesWithoutPermission() throws {
+        let path = outputPath(speakers(), [player(1, pid: 100, name: "Music")],
+                              rules: ["com.example.music": AppRule(muted: true)], permission: .denied)
+        XCTAssertEqual(try stage(path.branches[0], .patchbay).detail, "Muted")
+    }
+
     func testDecibels() {
         XCTAssertEqual(SignalPath.decibels(1), "0 dB")
         XCTAssertEqual(SignalPath.decibels(0.5), "−6 dB")
@@ -258,7 +389,7 @@ final class SignalPathTests: XCTestCase {
         let rox = Fixture.rox
         let s = Fixture.mac(processes: [rox, Fixture.coreSpeech])
         let device = try XCTUnwrap(s.device(Fixture.speakers))
-        let mixer = try trunk(SignalPath.output(device: device, snapshot: s, sources: nil, rules: [:]), .mixer)
+        let mixer = try trunk(SignalPath.output(device: device, snapshot: s, sources: nil, rules: [:], taps: [:]), .mixer)
         XCTAssertEqual(mixer.effect, .bypassed)
         XCTAssertEqual(mixer.detail, "Exclusive · rox")
         XCTAssertTrue(mixer.explanation.contains("exclusive use"))

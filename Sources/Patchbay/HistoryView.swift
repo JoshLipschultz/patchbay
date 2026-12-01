@@ -88,7 +88,9 @@ struct HistoryView: View {
                     Text(event.summary).fontWeight(.medium)
                     Text(event.time, format: .dateTime.weekday(.wide).month(.wide).day().hour().minute().second())
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                    Text(event.reason).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    // Not fixedSize: with it, selecting a row in a 640-point window laid the content
+                    // out 1,845 points tall.
+                    Text(event.reason).foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(12)

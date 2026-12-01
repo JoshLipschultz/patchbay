@@ -101,12 +101,16 @@ public struct SignalBranch: Sendable, Hashable, Identifiable {
     public var appName: String
     public var ruleKey: String?
     public var stages: [SignalStage]
+    /// Output: whether the audio gets to this device. False when Patchbay takes the app's output
+    /// and plays it on another device, so the branch ends at Patchbay.
+    public var joinsTrunk: Bool
 
-    public init(id: String, appName: String, ruleKey: String?, stages: [SignalStage]) {
+    public init(id: String, appName: String, ruleKey: String?, stages: [SignalStage], joinsTrunk: Bool = true) {
         self.id = id
         self.appName = appName
         self.ruleKey = ruleKey
         self.stages = stages
+        self.joinsTrunk = joinsTrunk
     }
 }
 
@@ -184,17 +188,19 @@ public struct SignalPath: Sendable, Hashable {
 
     // MARK: Output
 
-    /// The path from every app playing to `device`.
+    /// The path from every app playing to `device`, or moved to it by Patchbay.
     ///
     /// - Parameters:
     ///   - sources: Audio files each process has open, by pid. Nil means file inspection is off,
     ///     which the source stage says, rather than claiming the app has no file open.
     ///   - rules: Patchbay's rules by `AppGroup.ruleKey`. Neutral rules add no stage.
+    ///   - taps: The taps running now, by `AppGroup.ruleKey`. What a rule does is read from its
+    ///     tap: a rule can be waiting, refused, or on another device than the one it names.
     ///   - levels: Recent peak levels from Patchbay's taps, 0...1, by `AppGroup.ruleKey`.
-    ///   - permission: Whether Patchbay may tap apps. A rule can't apply while it's denied.
+    ///   - permission: Whether Patchbay may tap apps, to say why a rule isn't applied.
     public static func output(device: AudioDevice, snapshot: RoutingSnapshot,
                               sources: [Int32: [SourceFormat]]?, rules: [String: AppRule],
-                              levels: [String: Float] = [:],
+                              taps: [String: TapPlan], levels: [String: Float] = [:],
                               permission: CapturePermission = .granted) -> SignalPath {
         let groups = AppGrouping.groups(in: snapshot)
         let playing = groups.filter { group in
@@ -203,14 +209,23 @@ public struct SignalPath: Sendable, Hashable {
         // Patchbay plays apps it taps; that's shown as a stage on their branch, not as an app.
         let own = playing.filter { $0.pids.contains(snapshot.ownPID) }
         let apps = playing.filter { !$0.pids.contains(snapshot.ownPID) }
+        // Apps playing to other devices that Patchbay plays here instead. One it mutes isn't
+        // heard anywhere, so it stays with its own device.
+        let movedHere = groups.filter { group in
+            guard group.isPlaying, !group.pids.contains(snapshot.ownPID), !apps.contains(group),
+                  let tap = movingTap(of: group, in: taps) else { return false }
+            return tap.destination == device.id && tap.gain > 0
+        }
 
-        let branches = apps.map { group in
+        let branches = (apps + movedHere).map { group in
             SignalBranch(id: group.id, appName: group.name, ruleKey: group.ruleKey,
                          stages: outputBranch(group, device: device, snapshot: snapshot, sources: sources,
-                                              rules: rules, levels: levels, permission: permission))
+                                              rules: rules, taps: taps, levels: levels, permission: permission),
+                         joinsTrunk: movingTap(of: group, in: taps).map { $0.destination == device.id } ?? true)
         }
         let trunk = [
-            mixer(device, apps: apps, own: own, snapshot: snapshot),
+            mixer(device, apps: zip(apps + movedHere, branches).filter(\.1.joinsTrunk).map(\.0), own: own,
+                  movedAway: branches.filter { !$0.joinsTrunk }.count, snapshot: snapshot),
             deviceFormat(device, format: device.outputFormat, direction: .output),
             volume(device),
             transducer(device),
@@ -220,12 +235,23 @@ public struct SignalPath: Sendable, Hashable {
                           branches: branches, trunk: trunk)
     }
 
+    /// The tap that takes an app's output and plays it itself, as opposed to one that only listens.
+    private static func movingTap(of group: AppGroup, in taps: [String: TapPlan]) -> TapPlan? {
+        group.ruleKey.flatMap { taps[$0] }.flatMap { $0.mutesApp ? $0 : nil }
+    }
+
     static func outputBranch(_ group: AppGroup, device: AudioDevice, snapshot: RoutingSnapshot,
-                             sources: [Int32: [SourceFormat]]?, rules: [String: AppRule],
+                             sources: [Int32: [SourceFormat]]?, rules: [String: AppRule], taps: [String: TapPlan],
                              levels: [String: Float], permission: CapturePermission) -> [SignalStage] {
         let id = group.id
-        let pids = group.processes.filter { $0.isRunningOutput && $0.outputDevices.contains(device.id) }.map(\.pid)
-        var stages = [appStage(group, pids: pids, id: id, direction: .output, deviceName: device.name)]
+        let playing = group.processes.filter(\.isRunningOutput)
+        // Moved here by Patchbay: up to Patchbay, the path is the one to the app's own device.
+        let movedFrom = playing.contains { $0.outputDevices.contains(device.id) }
+            ? nil : movingTap(of: group, in: taps).flatMap { snapshot.device($0.appDevice) }
+        let appDevice = movedFrom ?? device
+        let listed = playing.filter { $0.outputDevices.contains(appDevice.id) }.map(\.pid)
+        var stages = [appStage(group, pids: listed.isEmpty ? playing.map(\.pid) : listed, id: id, direction: .output,
+                               deviceName: listed.isEmpty ? nil : appDevice.name)]
 
         // Files any of the app's processes have open, without repeats.
         var files: [SourceFormat]?
@@ -238,24 +264,29 @@ public struct SignalPath: Sendable, Hashable {
             id: id + ".appProcessing", kind: .appProcessing, title: "App processing", detail: "Unknown",
             effect: .unknown, provenance: .unknown,
             explanation: "Volume, EQ and effects inside the app can't be seen from outside it."))
-        stages.append(resampleStage(files, deviceRate: device.nominalRate, id: id))
+        stages.append(resampleStage(files, deviceRate: appDevice.nominalRate, deviceName: movedFrom?.name, id: id))
 
-        if let key = group.ruleKey, let rule = rules[key], !rule.isNeutral {
-            stages.append(patchbayStage(rule, device: device, snapshot: snapshot, level: levels[key],
-                                        permission: permission, id: id))
+        if let key = group.ruleKey {
+            let tap = taps[key]
+            if tap != nil || !(rules[key] ?? .neutral).isNeutral {
+                stages.append(patchbayStage(tap, device: device, movedFrom: movedFrom, snapshot: snapshot,
+                                            level: levels[key], permission: permission, id: id))
+            }
         }
         return stages
     }
 
+    /// `deviceName` is nil when the HAL lists the processes as running, but not on which device.
     static func appStage(_ group: AppGroup, pids: [Int32], id: String, direction: Direction,
-                         deviceName: String) -> SignalStage {
+                         deviceName: String?) -> SignalStage {
         let detail: String
         switch group.kind {
         case .sharedService: detail = "Plays for several apps"
         default: detail = pids.count == 1 ? "pid \(pids[0])" : "\(pids.count) processes"
         }
-        let verb = direction == .output ? "running output to" : "running input from"
-        var explanation = "The HAL lists \(pids.count == 1 ? "this process" : "these processes") as \(verb) \(deviceName)."
+        let verb = direction == .output ? "running output" : "running input"
+        let place = deviceName.map { (direction == .output ? " to " : " from ") + $0 } ?? ""
+        var explanation = "The HAL lists \(pids.count == 1 ? "this process" : "these processes") as \(verb)\(place)."
         if group.kind == .sharedService {
             explanation += " WebKit plays audio for Safari and other apps in shared processes, so which app or page it is can't be told."
         }
@@ -294,52 +325,64 @@ public struct SignalPath: Sendable, Hashable {
         a.codec == b.codec && a.sampleRate == b.sampleRate && a.bitDepth == b.bitDepth && a.channels == b.channels
     }
 
-    static func resampleStage(_ files: [SourceFormat]?, deviceRate: Double, id: String) -> SignalStage {
+    /// `deviceName`: the device the app plays to, when it isn't the one the path is about.
+    static func resampleStage(_ files: [SourceFormat]?, deviceRate: Double, deviceName: String? = nil, id: String) -> SignalStage {
         let stageID = id + ".resample"
+        let device = deviceName ?? "the device"
         let rates = Set((files ?? []).map(\.sampleRate))
         guard rates.count == 1, let sourceRate = rates.first, deviceRate > 0 else {
             let why = rates.count > 1 ? "The open files have different rates" : "The source rate isn't known"
             return SignalStage(
-                id: stageID, kind: .resample, title: "Resample", detail: "Device at \(formatRate(deviceRate))",
+                id: stageID, kind: .resample, title: "Resample", detail: "\(deviceName ?? "Device") at \(formatRate(deviceRate))",
                 effect: .unknown, provenance: .unknown,
-                explanation: "\(why), so whether the audio is resampled on its way to the device's \(formatRate(deviceRate)) isn't either.")
+                explanation: "\(why), so whether the audio is resampled on its way to \(device)'s \(formatRate(deviceRate)) isn't either.")
         }
         if sourceRate == deviceRate {
             return SignalStage(
                 id: stageID, kind: .resample, title: "Resample", detail: "\(formatRate(sourceRate)) in and out",
                 effect: .bypassed, provenance: .inferred,
-                explanation: "The file and the device both run at \(formatRate(sourceRate)), so nothing needs resampling, unless the app does it anyway.")
+                explanation: "The file and \(device) both run at \(formatRate(sourceRate)), so nothing needs resampling, unless the app does it anyway.")
         }
         return SignalStage(
             id: stageID, kind: .resample, title: "Resample",
             detail: "\(formatRate(sourceRate)) → \(formatRate(deviceRate))", effect: .changesSamples, provenance: .inferred,
-            explanation: "The file is \(formatRate(sourceRate)) and the device runs at \(formatRate(deviceRate)), so the audio is resampled on the way, by the app or by macOS.")
+            explanation: "The file is \(formatRate(sourceRate)) and \(device) runs at \(formatRate(deviceRate)), so the audio is resampled on the way, by the app or by macOS.")
     }
 
-    static func patchbayStage(_ rule: AppRule, device: AudioDevice, snapshot: RoutingSnapshot, level: Float?,
-                              permission: CapturePermission, id: String) -> SignalStage {
+    /// What the app's tap is doing. `movedFrom`: the app's own device, when Patchbay moved it here.
+    static func patchbayStage(_ tap: TapPlan?, device: AudioDevice, movedFrom: AudioDevice?, snapshot: RoutingSnapshot,
+                              level: Float?, permission: CapturePermission, id: String) -> SignalStage {
         let stageID = id + ".patchbay"
-        if permission == .denied {
+        guard let tap, tap.mutesApp else {
+            let why = if tap == nil {
+                "isn't tapping it now, so the app plays as it would without Patchbay."
+            } else if permission == .denied {
+                "can't hear it because System Audio Recording looks off, so the app plays as it would without Patchbay."
+            } else {
+                "only listens until it hears the app play. Until then the app plays as it would without Patchbay."
+            }
             return SignalStage(
                 id: stageID, kind: .patchbay, title: "Patchbay", detail: "Not applied", effect: .bypassed,
-                provenance: .tap,
-                explanation: "Patchbay has a rule for this app, but System Audio Recording is denied, so it can't tap the app.")
+                provenance: .tap, explanation: "Patchbay has a rule for this app, but " + why)
         }
-        let movedAway = rule.outputDeviceUID.map { $0 != device.uid } ?? false
-        let target = rule.outputDeviceUID.flatMap { uid in snapshot.devices.first { $0.uid == uid }?.name }
+        let percent = "\(Int((tap.gain * 100).rounded()))%"
+        let target = snapshot.device(tap.destination)?.name ?? tap.destinationName
         var detail: String
         var effect = StageEffect.changesSamples
         let explanation: String
-        if movedAway {
-            detail = "Moved to " + (target ?? "another device")
-            explanation = "Patchbay taps this app's output, silences it here and plays it on \(target ?? "the device its rule names")."
-        } else if rule.muted {
+        if tap.gain <= 0 {
             detail = "Muted"
             explanation = "Patchbay taps this app's output and silences it."
-        } else if rule.effectiveGain < 1 {
-            let percent = Int((rule.effectiveGain * 100).rounded())
-            detail = "Level \(percent)%"
-            explanation = "Patchbay taps this app's output and plays it at \(percent)%."
+        } else if tap.destination != device.id {
+            detail = "Moved to " + target
+            explanation = "Patchbay taps this app's output, silences it here and plays it on \(target)\(tap.gain < 1 ? " at \(percent)" : "")."
+        } else if let movedFrom {
+            detail = "Moved from \(movedFrom.name)" + (tap.gain < 1 ? " at \(percent)" : "")
+            explanation = "Patchbay taps this app's output on \(movedFrom.name), silences it there and plays it here"
+                + (tap.gain < 1 ? " at \(percent)" : "") + ", resampled to follow this device's clock."
+        } else if tap.gain < 1 {
+            detail = "Level " + percent
+            explanation = "Patchbay taps this app's output and plays it at \(percent)."
         } else {
             detail = "Unchanged"
             effect = .bypassed
@@ -357,7 +400,9 @@ public struct SignalPath: Sendable, Hashable {
         return db >= 0 ? "0 dB" : "−\(-db) dB"
     }
 
-    static func mixer(_ device: AudioDevice, apps: [AppGroup], own: [AppGroup], snapshot: RoutingSnapshot) -> SignalStage {
+    /// `apps`: those whose audio gets here. `movedAway`: how many Patchbay plays elsewhere instead.
+    static func mixer(_ device: AudioDevice, apps: [AppGroup], own: [AppGroup], movedAway: Int = 0,
+                      snapshot: RoutingSnapshot) -> SignalStage {
         let id = "trunk.mixer"
         if let owner = device.hogPID {
             let name = owner == snapshot.ownPID ? "Patchbay" : (AppGrouping.name(ofPID: owner, in: snapshot) ?? "pid \(owner)")
@@ -371,14 +416,16 @@ public struct SignalPath: Sendable, Hashable {
         case 0:
             return SignalStage(
                 id: id, kind: .mixer, title: "Mixer", detail: "Nothing playing", effect: .bypassed, provenance: .hal,
-                explanation: device.isRunningSomewhere
+                explanation: movedAway > 0
+                    ? "Patchbay plays what this device would on another one, so there's nothing to mix."
+                    : device.isRunningSomewhere
                     ? "The device is running, but no listed app reports playing to it, so there's nothing to mix."
                     : "No app is playing to this device, so there's nothing to mix.")
         case 1:
             let name = (apps.first ?? own.first)?.name ?? "One app"
             return SignalStage(
                 id: id, kind: .mixer, title: "Mixer", detail: "1 app", effect: .bypassed, provenance: .hal,
-                explanation: "Only \(name) is playing to this device, so its audio passes the mixer unchanged.")
+                explanation: "Only \(name) plays here, so its audio passes the mixer unchanged.")
         default:
             return SignalStage(
                 id: id, kind: .mixer, title: "Mixer", detail: "\(clients) apps", effect: .changesSamples, provenance: .hal,

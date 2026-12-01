@@ -234,6 +234,8 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
 - That an app's own device goes silent, by ear, while it's rerouted.
 - The muted-device warning for an app with no rule, for one rerouted to a muted device, in the menu
   bar popover, and on anything but the built-in speakers (the rules are tested on fixtures).
+- The signal path of an app Patchbay plays on another device, with real taps (its rules are tested
+  on fixtures).
 - Audio through a two-output aggregate: the channel counts settle which mode is which, but not
   what each device plays, or what an app does when the mode changes while it plays.
 - Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay
