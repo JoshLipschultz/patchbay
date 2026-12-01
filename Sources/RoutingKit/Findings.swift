@@ -3,12 +3,14 @@ import Foundation
 /// A change the person can make with one click to resolve a finding.
 public enum Fix: Sendable, Hashable {
     case setDefault(DefaultRole, DeviceID, deviceName: String)
+    case unmute(DeviceID, deviceName: String)
 
     public var label: String {
         switch self {
         case .setDefault(.output, _, let name): "Send other apps to \(name)"
         case .setDefault(.systemOutput, _, let name): "Play alerts on \(name)"
         case .setDefault(.input, _, let name): "Use \(name) for input"
+        case .unmute(_, let name): "Unmute \(name)"
         }
     }
 }
@@ -29,7 +31,10 @@ public struct Finding: Sendable, Hashable, Identifiable {
 }
 
 public enum Findings {
-    public static func derive(from snapshot: RoutingSnapshot, groups: [AppGroup]) -> [Finding] {
+    /// `taps`: the taps running now, by rule key, since a tapped app is heard where Patchbay plays
+    /// it rather than on its own device.
+    public static func derive(from snapshot: RoutingSnapshot, groups: [AppGroup],
+                              taps: [String: TapPlan] = [:]) -> [Finding] {
         var findings: [Finding] = []
 
         func ownerName(_ pid: Int32) -> String {
@@ -87,6 +92,8 @@ public enum Findings {
             }
         }
 
+        findings += mutedFindings(in: snapshot, groups: groups, taps: taps)
+
         // Processes recording from something outside the public device list.
         // Patchbay itself records from its private tap aggregates, which the snapshot leaves out.
         for group in groups where group.isRecordingFromUnlistedDevice && !group.pids.contains(snapshot.ownPID) {
@@ -99,6 +106,45 @@ public enum Findings {
         }
 
         return findings.sorted { $0.severity < $1.severity }
+    }
+
+    /// Apps playing to a device that's muted. A warning, not a blocking finding: people mute on
+    /// purpose, so it's said where they look for the reason and never changes anything by itself.
+    private static func mutedFindings(in snapshot: RoutingSnapshot, groups: [AppGroup],
+                                      taps: [String: TapPlan]) -> [Finding] {
+        var names: [DeviceID: [String]] = [:]
+        for group in groups where group.kind != .systemService {
+            guard let device = mutedDestination(of: group, in: snapshot, taps: taps) else { continue }
+            names[device.id, default: []].append(group.name)
+        }
+        return names.keys.sorted().compactMap { id in
+            guard let device = snapshot.device(id), let apps = names[id] else { return nil }
+            let list = ListFormatter.localizedString(byJoining: apps.sorted())
+            return Finding(
+                id: "muted:\(id)", severity: .warning,
+                title: "Sound is muted on \(device.name)",
+                detail: "\(list) \(apps.count == 1 ? "is playing there, so it" : "are playing there, so they") can't be heard.",
+                fix: device.canSetOutputMute ? .unmute(id, deviceName: device.name) : nil)
+        }
+    }
+
+    /// The muted device an app is playing to, when that's why it can't be heard: every device it
+    /// would be heard on is muted. Nil while it's idle, when Patchbay mutes it by rule (that's
+    /// asked for, and its own control says so), and for devices that don't report a mute.
+    public static func mutedDestination(of group: AppGroup, in snapshot: RoutingSnapshot,
+                                        taps: [String: TapPlan]) -> AudioDevice? {
+        let playing = group.processes.filter { $0.isRunningOutput && $0.pid != snapshot.ownPID }
+        guard !playing.isEmpty else { return nil }
+        let heardOn: Set<DeviceID>
+        if let key = group.ruleKey, let tap = taps[key], tap.mutesApp {
+            guard tap.gain > 0 else { return nil }
+            heardOn = [tap.destination]
+        } else {
+            heardOn = Set(playing.flatMap(\.outputDevices))
+        }
+        let devices = heardOn.sorted().compactMap { snapshot.device($0) }
+        guard !devices.isEmpty, devices.allSatisfy({ $0.outputMuted == true }) else { return nil }
+        return devices.first
     }
 
     /// The device to move a role to: one that isn't the blocked one, isn't held exclusively by

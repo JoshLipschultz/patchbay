@@ -282,7 +282,17 @@ final class AppAudioController {
             failedIdentities[key] = nil
             statuses[key] = nil
         }
+        publishTaps()
         updateMeterTask()
+    }
+
+    /// Where Patchbay plays apps now. From the sessions, not the plan: an app whose tap failed is
+    /// heard on its own device.
+    private func publishTaps() { store.setTaps(sessions.mapValues(\.plan)) }
+
+    /// The muted device an app is being heard on, or rather isn't.
+    func mutedDestination(of group: AppGroup, in snapshot: RoutingSnapshot) -> AudioDevice? {
+        Findings.mutedDestination(of: group, in: snapshot, taps: store.taps)
     }
 
     private func isFailed(_ key: String) -> Bool {
@@ -387,6 +397,7 @@ final class AppAudioController {
                     r.old.meters.setHold(false)
                     sessions[key] = r.oldRunning
                     log.error("\(wanted.name, privacy: .public): rebuilding failed (\(failure, privacy: .public)); keeping the previous tap")
+                    publishTaps()
                     updateMeterTask()
                     return
                 }
@@ -394,6 +405,7 @@ final class AppAudioController {
             statuses[key] = .failed("Couldn't \(step): \(TapLog.status(status))")
             sessions[key] = nil
             levels[key] = nil
+            publishTaps()
             updateMeterTask()
         case .stopped:
             break

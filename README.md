@@ -170,6 +170,11 @@ Rerouting, tested with ToneTest at -100 dBFS between the speakers (88.2 kHz) and
   since the half second before the tap muted went unheard too. (`-tapTestMuteFirst` and
   ToneTest's `-quietFor` let the muting tap settle before the tone gets loud.)
 
+Muted devices (ToneTest playing to the built-in speakers under a volume rule):
+- Muting the speakers showed the warning and the app's "Can't be heard" note in the window by the
+  first look, about a second later. Unmute in the warning, and the one on the device page, each
+  cleared the mute and the warning. The tap ran on at the same levels throughout.
+
 ## Testing taps without sound
 
 `scripts/make_tone_app.sh` builds `build/ToneTest.app` (bundle ID `local.patchbay.tonetest`),
@@ -185,6 +190,8 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
 ## Not verified yet
 
 - That an app's own device goes silent, by ear, while it's rerouted.
+- The muted-device warning for an app with no rule, for one rerouted to a muted device, in the menu
+  bar popover, and on anything but the built-in speakers (the rules are tested on fixtures).
 - Audio through a two-output aggregate: the channel counts settle which mode is which, but not
   what each device plays, or what an app does when the mode changes while it plays.
 - Turning System Audio Recording off while Patchbay runs. Once a tap has been heard Patchbay

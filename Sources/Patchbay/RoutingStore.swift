@@ -16,6 +16,9 @@ final class RoutingStore {
     /// Newest first.
     private(set) var events: [RoutingEvent] = []
     private(set) var hasSnapshot = false
+    /// The taps running now, by rule key, from `AppAudioController`: a tapped app is heard where
+    /// Patchbay plays it, which the snapshot can't show.
+    private(set) var taps: [String: TapPlan] = [:]
     var lastError: String?
 
     @ObservationIgnored private var monitor: HALMonitor?
@@ -64,7 +67,7 @@ final class RoutingStore {
         if events.count > Self.historyLimit { events.removeLast(events.count - Self.historyLimit) }
         snapshot = new
         groups = AppGrouping.groups(in: new)
-        findings = Findings.derive(from: new, groups: groups)
+        findings = Findings.derive(from: new, groups: groups, taps: taps)
         for handler in snapshotHandlers { handler(new) }
         if !derived.isEmpty { for handler in eventHandlers { handler(derived) } }
     }
@@ -98,6 +101,17 @@ final class RoutingStore {
         apply(OwnChange(.volume(device, volume), at: Date()), control.setOutputVolume(volume, on: device))
     }
 
+    func setOutputMuted(_ muted: Bool, on device: DeviceID) {
+        apply(OwnChange(.mute(device, muted), at: Date()), control.setOutputMuted(muted, on: device))
+    }
+
+    /// Called as taps start, change and stop, so findings follow where apps are heard.
+    func setTaps(_ new: [String: TapPlan]) {
+        guard new != taps else { return }
+        taps = new
+        findings = Findings.derive(from: snapshot, groups: groups, taps: new)
+    }
+
     func setRate(_ rate: Double, on device: DeviceID) {
         apply(OwnChange(.rate(device, rate), at: Date()), control.setNominalRate(rate, on: device))
     }
@@ -127,6 +141,8 @@ final class RoutingStore {
             if role == .output, snapshot.defaultSystemOutput == nil || snapshot.defaultSystemOutput == snapshot.defaultOutput {
                 setDefault(.systemOutput, to: device)
             }
+        case .unmute(let device, _):
+            setOutputMuted(false, on: device)
         }
     }
 

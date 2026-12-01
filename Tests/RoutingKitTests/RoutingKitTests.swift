@@ -84,6 +84,118 @@ final class FindingTests: XCTestCase {
     }
 }
 
+/// An app playing where it can't be heard. A listening test was once lost to this: Patchbay
+/// rerouted the tone to speakers that were muted, and nothing said so.
+final class MutedDestinationTests: XCTestCase {
+    private let music = Fixture.process(20, pid: 700, bundleID: "com.apple.Music",
+                                        path: "/System/Applications/Music.app/Contents/MacOS/Music", appName: "Music",
+                                        appBundleID: "com.apple.Music", output: [Fixture.speakers], playing: true)
+
+    private func mac(speakersMuted: Bool? = true, settable: Bool = true, airPodsMuted: Bool? = false,
+                     processes: [AudioProcess]) -> RoutingSnapshot {
+        var airPods = Fixture.device(Fixture.airPods, "AirPods Pro", .bluetooth, out: 2, in: 0)
+        airPods.outputMuted = airPodsMuted
+        var s = Fixture.mac(speakersHog: nil, extraDevices: [airPods], processes: processes)
+        s.devices[0].outputMuted = speakersMuted
+        s.devices[0].canSetOutputMute = settable
+        return s
+    }
+
+    private func muted(_ s: RoutingSnapshot, taps: [String: TapPlan] = [:]) -> [Finding] {
+        Findings.derive(from: s, groups: AppGrouping.groups(in: s), taps: taps).filter { $0.id.hasPrefix("muted:") }
+    }
+
+    private func tap(_ destination: DeviceID, gain: Float = 1, mutesApp: Bool = true) -> [String: TapPlan] {
+        ["com.apple.Music": TapPlan(key: "com.apple.Music", name: "Music", processObjectIDs: [20], destination: destination,
+                                    destinationUID: "uid-\(destination)", destinationName: "x", appDevice: Fixture.speakers,
+                                    gain: gain, requestedDeviceMissing: false, mutesApp: mutesApp)]
+    }
+
+    func testPlayingToAMutedDeviceOffersUnmute() {
+        let found = muted(mac(processes: [music]))
+        XCTAssertEqual(found.map(\.title), ["Sound is muted on MacBook Pro Speakers"])
+        XCTAssertEqual(found.first?.detail, "Music is playing there, so it can't be heard.")
+        XCTAssertEqual(found.first?.severity, .warning, "people mute on purpose, so it mustn't change the menu bar icon")
+        XCTAssertEqual(found.first?.fix, .unmute(Fixture.speakers, deviceName: "MacBook Pro Speakers"))
+        XCTAssertEqual(found.first?.fix?.label, "Unmute MacBook Pro Speakers")
+    }
+
+    func testSeveralAppsShareOneFinding() {
+        var chrome = Fixture.chrome
+        chrome.isRunningOutput = true
+        chrome.outputDevices = [Fixture.speakers]
+        let found = muted(mac(processes: [music, chrome]))
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found.first?.detail, "Google Chrome and Music are playing there, so they can't be heard.")
+    }
+
+    func testIdleAppsAndUnmutedOrUnknownMuteSayNothing() {
+        var idle = music
+        idle.isRunningOutput = false
+        XCTAssertTrue(muted(mac(processes: [idle])).isEmpty)
+        XCTAssertTrue(muted(mac(speakersMuted: false, processes: [music])).isEmpty)
+        XCTAssertTrue(muted(mac(speakersMuted: nil, processes: [music])).isEmpty, "the device doesn't report a mute")
+    }
+
+    func testAlertSoundsAndPatchbayItselfSayNothing() {
+        let alerts = Fixture.process(21, pid: 701, bundleID: "com.apple.systemsoundserverd", path: "/usr/sbin/systemsoundserverd",
+                                     output: [Fixture.speakers], playing: true)
+        let own = Fixture.process(22, pid: Fixture.ownPID, bundleID: "local.patchbay.prototype",
+                                  path: "/Applications/Patchbay.app/Contents/MacOS/Patchbay", appName: "Patchbay",
+                                  output: [Fixture.speakers], playing: true)
+        XCTAssertTrue(muted(mac(processes: [alerts, own])).isEmpty)
+    }
+
+    /// The lost listening test: the app's own device is fine, and where Patchbay plays it is muted.
+    func testReroutedToAMutedDevice() {
+        var onAirPods = music
+        onAirPods.outputDevices = [Fixture.airPods]
+        let s = mac(processes: [onAirPods])
+        XCTAssertTrue(muted(s).isEmpty)
+        XCTAssertEqual(muted(s, taps: tap(Fixture.speakers)).map(\.title), ["Sound is muted on MacBook Pro Speakers"])
+    }
+
+    func testReroutedAwayFromAMutedDeviceIsHeard() {
+        XCTAssertTrue(muted(mac(processes: [music]), taps: tap(Fixture.airPods)).isEmpty)
+    }
+
+    func testAListeningTapLeavesTheAppOnItsOwnDevice() {
+        XCTAssertEqual(muted(mac(processes: [music]), taps: tap(Fixture.airPods, mutesApp: false)).count, 1)
+    }
+
+    func testAMuteRuleIsAskedForSoItSaysNothing() {
+        XCTAssertTrue(muted(mac(processes: [music]), taps: tap(Fixture.speakers, gain: 0)).isEmpty)
+    }
+
+    func testHeardOnAnyOtherDeviceSaysNothing() {
+        var both = music
+        both.outputDevices = [Fixture.speakers, Fixture.airPods]
+        XCTAssertTrue(muted(mac(processes: [both])).isEmpty)
+        XCTAssertEqual(muted(mac(airPodsMuted: true, processes: [both])).count, 1)
+    }
+
+    func testNoButtonWhenTheMuteCannotBeSet() {
+        XCTAssertNil(muted(mac(settable: false, processes: [music])).first?.fix)
+    }
+
+    func testUnmuteIsCheckedAgainstTheSnapshot() {
+        let change = OwnChange(.mute(Fixture.speakers, false), at: Date())
+        XCTAssertFalse(change.isApplied(in: mac(processes: [])))
+        XCTAssertEqual(change.whyNotApplied(in: mac(processes: [])), "MacBook Pro Speakers accepted the change but is still muted.")
+        XCTAssertTrue(change.isApplied(in: mac(speakersMuted: false, processes: [])))
+    }
+
+    func testADeviceReadMidTeardownIsNotListed() {
+        func device(_ uid: String) -> AudioDevice {
+            AudioDevice(id: DeviceID(142), uid: uid, name: "Device 142", transport: .unknown, outputChannels: 0,
+                        inputChannels: 0, nominalRate: 0, availableRates: [])
+        }
+        XCTAssertFalse(device("").isListable)
+        XCTAssertFalse(device(TapPlanner.aggregateUIDPrefix + "x").isListable)
+        XCTAssertTrue(device("BuiltInSpeakerDevice").isListable)
+    }
+}
+
 final class EventTests: XCTestCase {
     private func later(_ s: RoutingSnapshot, by seconds: TimeInterval = 1) -> RoutingSnapshot {
         var s = s

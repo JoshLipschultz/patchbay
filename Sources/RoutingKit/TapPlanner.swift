@@ -163,4 +163,9 @@ public enum TapPlanner {
 extension AudioDevice {
     /// An aggregate Patchbay made for one of its own taps.
     public var isTapAggregate: Bool { uid.hasPrefix(TapPlanner.aggregateUIDPrefix) }
+
+    /// Whether the device belongs in a snapshot. A device destroyed while it's being read answers
+    /// nothing, not even its UID, so one of Patchbay's own tap aggregates would get past the
+    /// prefix check: history once showed "Device 142" connecting and disconnecting that way.
+    public var isListable: Bool { !uid.isEmpty && !isTapAggregate }
 }

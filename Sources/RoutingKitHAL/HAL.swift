@@ -17,6 +17,12 @@ enum HAL {
         return AudioObjectHasProperty(object, &a)
     }
 
+    static func isSettable(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress) -> Bool {
+        var a = address
+        var settable = DarwinBoolean(false)
+        return has(object, address) && AudioObjectIsPropertySettable(object, &a, &settable) == noErr && settable.boolValue
+    }
+
     static func value<T>(_ object: AudioObjectID, _ address: AudioObjectPropertyAddress, _: T.Type) -> T? {
         guard has(object, address) else { return nil }
         var a = address

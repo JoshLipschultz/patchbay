@@ -122,6 +122,8 @@ public struct AudioDevice: Sendable, Hashable, Identifiable {
     public var isRunningSomewhere: Bool
     public var outputVolume: Float?
     public var outputMuted: Bool?
+    /// Whether the HAL lets an app change the mute above.
+    public var canSetOutputMute: Bool
     public var inputVolume: Float?
     public var outputFormat: StreamFormat?
     public var inputFormat: StreamFormat?
@@ -138,7 +140,7 @@ public struct AudioDevice: Sendable, Hashable, Identifiable {
         id: DeviceID, uid: String, name: String, manufacturer: String = "", transport: Transport,
         outputChannels: Int, inputChannels: Int, nominalRate: Double, availableRates: [Double],
         hogPID: Int32? = nil, isRunningSomewhere: Bool = false, outputVolume: Float? = nil,
-        outputMuted: Bool? = nil, inputVolume: Float? = nil, outputFormat: StreamFormat? = nil,
+        outputMuted: Bool? = nil, canSetOutputMute: Bool = false, inputVolume: Float? = nil, outputFormat: StreamFormat? = nil,
         inputFormat: StreamFormat? = nil, bufferFrames: UInt32? = nil, isHidden: Bool = false,
         canBeDefaultOutput: Bool? = nil, canBeDefaultInput: Bool? = nil, canBeDefaultSystemOutput: Bool? = nil
     ) {
@@ -158,6 +160,7 @@ public struct AudioDevice: Sendable, Hashable, Identifiable {
         self.isRunningSomewhere = isRunningSomewhere
         self.outputVolume = outputVolume
         self.outputMuted = outputMuted
+        self.canSetOutputMute = canSetOutputMute
         self.inputVolume = inputVolume
         self.outputFormat = outputFormat
         self.inputFormat = inputFormat

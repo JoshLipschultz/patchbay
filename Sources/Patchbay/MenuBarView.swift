@@ -121,6 +121,10 @@ private struct DeviceChoice: View {
                 Image(systemName: device.symbol(for: role)).frame(width: 18)
                 Text(device.name).lineLimit(1)
                 Spacer(minLength: 8)
+                if role == .output, device.outputMuted == true {
+                    Image(systemName: "speaker.slash.fill").font(.caption).foregroundStyle(.secondary)
+                        .accessibilityLabel("muted")
+                }
                 Text(formatRate(device.nominalRate)).font(.caption).foregroundStyle(.secondary)
                 if let owner = device.hogPID {
                     Pill(text: store.ownerName(owner), systemImage: "lock.fill")

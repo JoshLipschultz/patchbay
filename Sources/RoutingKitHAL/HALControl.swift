@@ -29,6 +29,13 @@ public struct HALControl: Sendable {
         return check(HAL.set(AudioObjectID(device.raw), address, Float32(max(0, min(1, volume)))))
     }
 
+    /// The output mute of the main element.
+    public func setOutputMuted(_ muted: Bool, on device: DeviceID) -> ControlError? {
+        let address = HAL.address(kAudioDevicePropertyMute, kAudioObjectPropertyScopeOutput)
+        guard HAL.has(AudioObjectID(device.raw), address) else { return ControlError(statusFourCC: "unop") }
+        return check(HAL.set(AudioObjectID(device.raw), address, UInt32(muted ? 1 : 0)))
+    }
+
     private func check(_ status: OSStatus) -> ControlError? {
         status == noErr ? nil : ControlError(statusFourCC: fourCC(UInt32(bitPattern: status)))
     }

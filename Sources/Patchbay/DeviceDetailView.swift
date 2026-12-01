@@ -139,7 +139,12 @@ struct DeviceDetailView: View {
                     LabeledContent(role == .output ? "Volume" : "Input gain") {
                         HStack {
                             Text("\(Int((volume * 100).rounded()))%")
-                            if role == .output, d.outputMuted == true { Pill(text: "muted", systemImage: "speaker.slash") }
+                            if role == .output, d.outputMuted == true {
+                                Pill(text: "muted", systemImage: "speaker.slash")
+                                if d.canSetOutputMute {
+                                    Button("Unmute") { store.setOutputMuted(false, on: d.id) }.controlSize(.small)
+                                }
+                            }
                         }
                     }
                 }

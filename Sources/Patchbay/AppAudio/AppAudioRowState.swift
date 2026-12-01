@@ -39,6 +39,8 @@ extension AppAudioController {
             state.note = "The chosen output isn't connected, so it plays on \(plan.destinationName)."
         } else if status(for: key) == .starting {
             state.note = "Starting the tap…"
+        } else if let device = mutedDestination(of: group, in: snapshot) {
+            state.note = "Can't be heard: \(device.name) is muted."
         }
         return state
     }

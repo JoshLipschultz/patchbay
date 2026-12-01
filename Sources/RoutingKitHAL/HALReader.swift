@@ -19,7 +19,7 @@ public enum HALReader {
         return RoutingSnapshot(
             // Patchbay's own tap aggregates are private plumbing for per-app rules; other apps
             // can't see them and they come and go with each tap, so they're left out.
-            devices: deviceIDs.map(device).filter { !$0.isTapAggregate },
+            devices: deviceIDs.map(device).filter(\.isListable),
             processes: processIDs.compactMap(process),
             defaultOutput: defaultDevice(kAudioHardwarePropertyDefaultOutputDevice),
             defaultInput: defaultDevice(kAudioHardwarePropertyDefaultInputDevice),
@@ -52,6 +52,7 @@ public enum HALReader {
             isRunningSomewhere: flag(id, HAL.address(kAudioDevicePropertyDeviceIsRunningSomewhere)),
             outputVolume: HAL.value(id, HAL.address(kAudioDevicePropertyVolumeScalar, output), Float32.self),
             outputMuted: HAL.value(id, HAL.address(kAudioDevicePropertyMute, output), UInt32.self).map { $0 != 0 },
+            canSetOutputMute: HAL.isSettable(id, HAL.address(kAudioDevicePropertyMute, output)),
             inputVolume: HAL.value(id, HAL.address(kAudioDevicePropertyVolumeScalar, input), Float32.self),
             outputFormat: physicalFormat(id, output),
             inputFormat: physicalFormat(id, input),
