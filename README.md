@@ -10,6 +10,48 @@ Menu bar popover plus a window. Everything except per-app rules uses public Core
 properties and needs no permission; per-app rules use process taps and need System Audio
 Recording.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/apps-dark.png">
+  <img alt="The Apps page: each app with its volume, mute, level meter, output, record and reset controls" src="docs/screenshots/apps-light.png" width="800">
+</picture>
+
+<table>
+<tr><th>Menu bar popover</th><th>Where the audio is changed</th></tr>
+<tr valign="top"><td>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/popover-dark.png">
+  <img alt="The menu bar popover: outputs, inputs, and the apps using audio with their volume" src="docs/screenshots/popover-light.png" width="360">
+</picture>
+
+</td><td>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/signal-path-dark.png">
+  <img alt="A device page with the signal path from each app through Patchbay and the mixer to the device" src="docs/screenshots/signal-path-light.png" width="420">
+</picture>
+
+</td></tr>
+<tr><th>What changed, and who most likely did it</th><th>Profiles</th></tr>
+<tr valign="top"><td>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/history-dark.png">
+  <img alt="The History page: routing changes with their time, cause and confidence" src="docs/screenshots/history-light.png" width="420">
+</picture>
+
+</td><td>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/profiles-dark.png">
+  <img alt="The Profiles page: a profile that turns on when headphones connect" src="docs/screenshots/profiles-light.png" width="420">
+</picture>
+
+</td></tr>
+</table>
+
+Patchbay's own views showing sample data: the apps, devices and times are made up.
+
 ```
 swift test                                   # logic tests on fixtures
 swift run patchbay-dump                      # print the live state
