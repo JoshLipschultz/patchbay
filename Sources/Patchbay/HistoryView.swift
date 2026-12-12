@@ -42,6 +42,8 @@ struct HistoryView: View {
         let currentRunStart = currentRunStart
         let showsDates = rows.contains { !Calendar.current.isDateInToday($0.time) }
         VStack(spacing: 0) {
+            filterBar
+            Divider()
             Table(rows, selection: $selection) {
                 TableColumn("Time") { e in
                     Group {
@@ -97,18 +99,38 @@ struct HistoryView: View {
             }
         }
         .navigationTitle("History")
-        .toolbar {
-            ToolbarItem {
-                Picker("Show", selection: $filter) {
-                    ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.segmented)
+    }
+
+    /// In the page rather than the toolbar: the macOS 26 toolbar spaces segments wider, and below
+    /// about 900 points it moved the whole filter into its overflow menu, even at the small size.
+    private var filterBar: some View {
+        HStack(spacing: 16) {
+            // Seven segments are about 560 points at the regular size in the macOS 26 style, more
+            // than the page has beside the sidebar at the minimum width (820). Small fits there;
+            // the menu is for anything narrower.
+            ViewThatFits(in: .horizontal) {
+                filterPicker.pickerStyle(.segmented).controlSize(Self.segmentSize)
+                filterPicker.pickerStyle(.menu)
             }
-            ToolbarItem {
-                Toggle("Connections", isOn: $showConnections)
-                    .help("Include apps connecting to and leaving the audio system")
-            }
+            Toggle("Connections", isOn: $showConnections)
+                .help("Include apps connecting to and leaving the audio system")
+                .fixedSize()
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var filterPicker: some View {
+        Picker("Show", selection: $filter) {
+            ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+        }
+        .labelsHidden()
+        .fixedSize()
+    }
+
+    private static var segmentSize: ControlSize {
+        if #available(macOS 26, *) { .small } else { .regular }
     }
 }
 

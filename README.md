@@ -50,7 +50,8 @@ Recording.
 </td></tr>
 </table>
 
-Patchbay's own views showing sample data: the apps, devices and times are made up.
+Patchbay's own views showing sample data: the apps, devices and times are made up. The popover
+is shown in a plain window, not under the menu bar.
 
 ```
 swift test                                   # logic tests on fixtures
@@ -245,6 +246,10 @@ with `/usr/bin/log show --last 2m --info --predicate 'subsystem == "local.patchb
   went on answering 2 after, while a process started later answered 0. It's logged once at
   launch, where it is right, and could replace the inference there; 1 (denied) is unconfirmed.
 - Opening at login itself, and the property inspector on a device held exclusively.
+- Patchbay in the macOS 26 style with live audio. `make_app.sh` now records the SDK it built with,
+  which moves the app from the pre-macOS 26 style to the current one; every page was checked in a
+  sample-data build, but the menu bar popover wasn't opened there. Nor has the History filter been
+  seen on macOS 15, where it keeps its regular size.
 
 ## License
 

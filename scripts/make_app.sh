@@ -28,6 +28,17 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/Patchbay"
 
+# SwiftPM's default build system records the deployment target (15.0) as the SDK the binary was
+# built with. macOS goes by that number to pick the design: stamped 15.0, Patchbay ran in the
+# pre-macOS 26 style on newer systems, whose toolbar background reaches 3 points into the sidebar.
+# Record the SDK the build used. The signature below covers the change.
+MINOS="$(vtool -show-build "$BIN" | awk '$1 == "minos" {print $2; exit}')"
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+vtool -set-build-version macos "$MINOS" "$SDK_VERSION" -replace \
+    -output "$APP/Contents/MacOS/Patchbay" "$APP/Contents/MacOS/Patchbay" 2> >(grep -v "code signature will be invalid" >&2)
+STAMPED="$(vtool -show-build "$APP/Contents/MacOS/Patchbay" | awk '$1 == "sdk" {print $2; exit}')"
+[ "$STAMPED" = "$SDK_VERSION" ] || { echo "make_app.sh: SDK stamp is $STAMPED, expected $SDK_VERSION" >&2; exit 1; }
+
 ICON_KEY=""
 if [ -f "$ROOT/Resources/AppIcon/AppIcon.icns" ]; then
     cp "$ROOT/Resources/AppIcon/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
